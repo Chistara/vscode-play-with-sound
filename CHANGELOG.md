@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A waveform under the player: the outline of the sound, the played part filled in, and a playhead. Click or drag
+  on it to seek. It is read from the original file in the background and shown once ready.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added

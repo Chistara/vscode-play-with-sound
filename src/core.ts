@@ -313,3 +313,54 @@ export async function saveFrame(file: string, t: number, out = frameFileName(fil
   if (!fs.existsSync(out)) throw new Error('ffmpeg wrote no frame (past the end of the film?)')
   return out
 }
+
+/**
+ * Reduces mono 16-bit little-endian samples to `buckets` peak values in 0..1. Streams: call
+ * `push` with chunks as they arrive, then `finish`.
+ */
+export class PeakMeter {
+  private readonly peaks: number[]
+  private sample = 0
+  private carry: Buffer | undefined
+
+  constructor(private readonly buckets: number, private readonly totalSamples: number) {
+    this.peaks = new Array<number>(buckets).fill(0)
+  }
+
+  push(chunk: Buffer): void {
+    let buf = this.carry ? Buffer.concat([this.carry, chunk]) : chunk
+    const even = buf.length - (buf.length % 2)
+    this.carry = even < buf.length ? buf.subarray(even) : undefined
+    buf = buf.subarray(0, even)
+    for (let i = 0; i < buf.length; i += 2) {
+      const v = Math.abs(buf.readInt16LE(i)) / 32768
+      const b = Math.min(this.buckets - 1, Math.floor((this.sample * this.buckets) / Math.max(1, this.totalSamples)))
+      if (v > this.peaks[b]) this.peaks[b] = v
+      this.sample++
+    }
+  }
+
+  finish(): number[] {
+    return this.peaks.map((p) => Math.round(Math.min(1, p) * 1000) / 1000)
+  }
+}
+
+/**
+ * The sound's outline for the waveform under the player: `buckets` peaks in 0..1 across the
+ * whole file. Decodes at a low sample rate (enough for peaks), lower still for long files.
+ */
+export async function waveform(file: string, duration: number, buckets = 1200, ffmpegPath = 'ffmpeg'): Promise<number[]> {
+  const rate = duration > 1800 ? 1000 : duration > 300 ? 2000 : 8000
+  const meter = new PeakMeter(buckets, Math.max(1, Math.round(duration * rate)))
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(ffmpegPath, ['-nostdin', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let err = ''
+    child.stdout.on('data', (d: Buffer) => meter.push(d))
+    child.stderr.on('data', (d: Buffer) => { err += d.toString() })
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}: ${err.trim().slice(-300)}`))))
+  })
+  return meter.finish()
+}

@@ -17,7 +17,7 @@ body {
 
 video {
   max-width: 100%;
-  max-height: calc(100vh - 96px);
+  max-height: calc(100vh - 152px);
   background: #000;
 }
 
@@ -63,6 +63,16 @@ button:hover {
 }
 
 button[hidden] {
+  display: none;
+}
+
+#wave {
+  margin-top: 8px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+#wave[hidden] {
   display: none;
 }
 

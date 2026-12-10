@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
-import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache, saveFrame } from './core'
+import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache, saveFrame, waveform } from './core'
 import { FileStreamServer } from './stream'
 import { Positions } from './positions'
 import * as fs from 'node:fs'
@@ -68,7 +68,11 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
 
     // The info strip describes the original file; it needs ffprobe, and the player works without it.
     void describe(file, config().ffprobePath)
-      .then((d) => post({ type: 'info', text: formatDetails(d) }))
+      .then(async (d) => {
+        post({ type: 'info', text: formatDetails(d) })
+        // The waveform needs the sound track and its length; a silent film gets none.
+        if (d.audioCodec && d.duration > 0) post({ type: 'waveform', peaks: await waveform(file, d.duration, 1200, config().ffmpegPath) })
+      })
       .catch((e) => log.appendLine(`info unavailable for ${name}: ${String(e)}`))
 
     try {
@@ -165,6 +169,7 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
   <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)">▣ Save frame</button>
   <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden>▯ Safe areas: off</button>
 </div>
+<canvas id="wave" hidden title="Click or drag to seek"></canvas>
 <div id="info" hidden></div>
 <div id="status">${esc(name)}: preparing…</div>
 <script nonce="${nonce}" src="${script}"></script>

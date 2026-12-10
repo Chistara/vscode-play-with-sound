@@ -225,6 +225,61 @@
   })
   new ResizeObserver(() => zoneIndex >= 0 && drawZones()).observe(video)
 
+  // The waveform under the player: the sound's outline, the played part filled, click or drag to seek.
+  const wave = /** @type {HTMLCanvasElement} */ (document.getElementById('wave'))
+  /** @type {number[]} */
+  let peaks = []
+  function drawWave() {
+    if (!peaks.length) return
+    const ratio = window.devicePixelRatio || 1
+    const w = Math.max(200, Math.min(video.clientWidth || 640, document.body.clientWidth - 16))
+    const h = 48
+    wave.style.width = `${w}px`
+    wave.style.height = `${h}px`
+    wave.width = Math.round(w * ratio)
+    wave.height = Math.round(h * ratio)
+    const g = /** @type {CanvasRenderingContext2D} */ (wave.getContext('2d'))
+    g.scale(ratio, ratio)
+    const style = getComputedStyle(document.body)
+    const played = style.getPropertyValue('--vscode-progressBar-background').trim() || '#3794ff'
+    const rest = style.getPropertyValue('--vscode-descriptionForeground').trim() || '#888'
+    const progress = video.duration ? video.currentTime / video.duration : 0
+    const bar = w / peaks.length
+    for (let i = 0; i < peaks.length; i++) {
+      const x = i * bar
+      const amp = Math.max(1, peaks[i] * (h - 4))
+      g.fillStyle = i / peaks.length <= progress ? played : rest
+      g.globalAlpha = i / peaks.length <= progress ? 1 : 0.55
+      g.fillRect(x, (h - amp) / 2, Math.max(1, bar - 0.3), amp)
+    }
+    g.globalAlpha = 1
+    g.fillStyle = played
+    g.fillRect(progress * w - 1, 0, 2, h)
+  }
+  const seekFromWave = (/** @type {PointerEvent} */ e) => {
+    if (!video.duration) return
+    const r = wave.getBoundingClientRect()
+    video.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * video.duration
+  }
+  wave.addEventListener('pointerdown', (e) => {
+    wave.setPointerCapture(e.pointerId)
+    seekFromWave(e)
+  })
+  wave.addEventListener('pointermove', (e) => {
+    if (wave.hasPointerCapture(e.pointerId)) seekFromWave(e)
+  })
+  let waveFrame = 0
+  const redrawWave = () => {
+    if (waveFrame) return
+    waveFrame = requestAnimationFrame(() => {
+      waveFrame = 0
+      drawWave()
+    })
+  }
+  video.addEventListener('timeupdate', redrawWave)
+  video.addEventListener('seeked', redrawWave)
+  new ResizeObserver(redrawWave).observe(document.body)
+
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
   const FRAME = 1 / 30
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -271,6 +326,11 @@
 
   window.addEventListener('message', (event) => {
     const m = event.data
+    if (m.type === 'waveform' && Array.isArray(m.peaks) && m.peaks.length) {
+      peaks = m.peaks
+      wave.hidden = false
+      drawWave()
+    }
     if (m.type === 'info') {
       const info = /** @type {HTMLElement} */ (document.getElementById('info'))
       info.textContent = m.text

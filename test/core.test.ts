@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
+import { PeakMeter, cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, waveform, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -115,6 +115,26 @@ describe('pruneCache', () => {
   })
 })
 
+describe('PeakMeter', () => {
+  const pcm = (values: number[]) => {
+    const b = Buffer.alloc(values.length * 2)
+    values.forEach((v, i) => b.writeInt16LE(v, i * 2))
+    return b
+  }
+  it('keeps the loudest sample of each bucket', () => {
+    const m = new PeakMeter(2, 4)
+    m.push(pcm([1000, -16384, 0, 8192]))
+    expect(m.finish()).toEqual([0.5, 0.25])
+  })
+  it('joins a sample split across chunks', () => {
+    const m = new PeakMeter(1, 2)
+    const b = pcm([0, -32768])
+    m.push(b.subarray(0, 3))
+    m.push(b.subarray(3))
+    expect(m.finish()).toEqual([1])
+  })
+})
+
 describe('frameFileName', () => {
   it('names the frame by its time, next to the file', () => {
     const dir = path.join(path.sep, 'films')
@@ -132,6 +152,19 @@ describe.skipIf(!hasFfmpeg())('saveFrame (needs ffmpeg)', () => {
     expect(out).toBe(path.join(dir, 'film.frame-00-01.200.png'))
     const size = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out]).toString().trim()
     expect(size).toBe('320,568')
+  })
+})
+
+describe.skipIf(!hasFfmpeg())('waveform (needs ffmpeg)', () => {
+  it('shows silence then a tone', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'tone.m4a')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1:sample_rate=48000',
+      '-filter_complex', '[0]atrim=duration=1[s];[s][1]concat=n=2:v=0:a=1', '-c:a', 'aac', src])
+    const peaks = await waveform(src, 2, 20)
+    expect(peaks).toHaveLength(20)
+    expect(Math.max(...peaks.slice(0, 8))).toBeLessThan(0.02)
+    expect(Math.min(...peaks.slice(12, 19))).toBeGreaterThan(0.05)
   })
 })
 
