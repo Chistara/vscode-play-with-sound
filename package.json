@@ -1,7 +1,7 @@
 {
   "name": "play-with-sound",
   "displayName": "Play with Sound",
-  "description": "Play .mp4, .mov, .mkv, .m4a and other media from VS Code in your own browser: the original file, at full quality, with sound, frame stepping, A–B loops, a waveform and phone safe areas. Works over Remote - SSH.",
+  "description": "Watch and hear .mp4, .mov, .mkv, .m4a and other media inside VS Code, or in your own browser at full quality. Frame stepping, A–B loops, a waveform, saved frames and phone safe areas. Works over Remote - SSH.",
   "version": "2.0.0",
   "publisher": "chistara",
   "author": "Chistara (hoghogh.ai)",
@@ -139,17 +139,30 @@
         "playWithSound.ffmpegPath": {
           "type": "string",
           "default": "ffmpeg",
-          "markdownDescription": "Path to `ffmpeg` on the machine where the files are (the remote host in Remote - SSH). Used for the waveform and for saving frames; playback does not need it."
+          "markdownDescription": "Path to `ffmpeg` on the machine where the files are (the remote host in Remote - SSH). Used for copies VS Code can play, the waveform and saved frames."
         },
         "playWithSound.ffprobePath": {
           "type": "string",
           "default": "ffprobe",
           "markdownDescription": "Path to `ffprobe`. Used for the line that describes the file; playback does not need it."
         },
-        "playWithSound.openAutomatically": {
-          "type": "boolean",
-          "default": true,
-          "description": "Open the player in the browser as soon as a media file is opened. Off: the tab shows a button instead."
+        "playWithSound.playIn": {
+          "type": "string",
+          "enum": [
+            "vscode",
+            "browser"
+          ],
+          "enumDescriptions": [
+            "Play inside VS Code, in the editor tab. A copy is made when VS Code's player cannot decode the original.",
+            "Play in your own browser: the original file, always at full quality."
+          ],
+          "default": "vscode",
+          "description": "Where media plays."
+        },
+        "playWithSound.systemdSlice": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Linux only: make copies inside this systemd slice (for example a low-priority batch slice on a shared server). Empty runs them under `nice`."
         }
       }
     }

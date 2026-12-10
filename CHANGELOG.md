@@ -5,32 +5,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [2.0.0] - 2026-12-10
 
-A new design: the original file plays in your own browser, and nothing is converted.
-
 ### Changed
 
-- **Media plays in your browser, at full quality.** VS Code's player lacks the licensed decoders (H.264, AAC, and
-  on some builds VP9 and Opus), so every film had to be converted, which cost time and quality. Your browser has
-  those decoders in hardware. Opening a media file now serves the original to a player page in your browser,
-  through a private loopback server that VS Code forwards in remote windows. Playback starts at once and seeks
-  anywhere.
-- The VS Code tab is now a small card: what the file is, *Play in browser* and *Copy link*.
-- The player page keeps every review tool: keyboard shortcuts, frame stepping, speeds, A–B loop, waveform, saving
-  frames, phone safe areas, picture in picture and resuming. <kbd>?</kbd> lists the keys.
+- **One player, inside VS Code or in your browser.** The player is now a page served from a private loopback
+  server: the editor tab shows it in a frame, and *↗ Original in browser* (<kbd>W</kbd>) opens the same page in
+  your own browser, which plays the original at full quality with hardware decoding.
+- **Plays at once, even when VS Code cannot decode the file.** The page checks the file's codecs against what its
+  player decodes. It plays the original when it can. Otherwise it plays a VP8 + Vorbis copy (the one pair every
+  VS Code build decodes; some lack H.264, AAC, VP9 and Opus) **while ffmpeg is still writing it**, starting in
+  under a second, then switches to the finished copy at the same moment so you can seek anywhere.
+- Copies are made about 60 times faster: libvpx's VP8 encoder, given no thread count, spent ~15× the CPU.
 
 ### Added
 
 - A waveform under the player: click or drag on it to seek.
 - A–B loop: <kbd>A</kbd> marks the start of a part, <kbd>B</kbd> its end, and it repeats until <kbd>Esc</kbd>.
-- `Play with Sound: Copy Player Link`, and the `playWithSound.openAutomatically` setting.
+- <kbd>?</kbd> lists every key.
+- `playWithSound.playIn` (`vscode` or `browser`), and `Play with Sound: Copy Player Link`.
 
 ### Removed
 
-- Conversion and its cache: the settings `playWithSound.systemdSlice`, `playWithSound.cache.maxDays` and
-  `playWithSound.cache.maxSizeGB`, and the command *Clear Converted Copies*. Version 1's copies in
-  `~/.cache/play-with-sound` are deleted on first start.
-- The floating VS Code window: picture in picture in the browser does the same, over every app.
-- ffmpeg is no longer needed to play anything; it is used only for the waveform, file details and saved frames.
+- The floating VS Code window (picture in picture does the same), the cache size settings (copies are kept 7 days,
+  up to 3 GB) and *Clear Converted Copies*.
 
 ## [1.4.0] - 2026-12-10
 

@@ -20,26 +20,25 @@ nothing at all. Converting the file works around it, but costs time and quality.
 
 ## What this extension does
 
-Your browser already has those decoders, in hardware. So Play with Sound does not convert anything: it serves the
-**original file** to a player page in **your own browser**.
-
-- **Full quality, instantly.** The original bytes, decoded by your computer. No conversion, no waiting, no cache.
-  Seeking anywhere works from the first second.
-- **Works over Remote - SSH, WSL, containers and Codespaces.** The file stays where it is; VS Code forwards the
+- **Plays inside VS Code.** Open a media file and it plays in the editor tab, with sound. When VS Code's player can
+  decode the original, it plays the original. When it cannot, Play with Sound makes a VP8 + Vorbis copy with your
+  own `ffmpeg` and **starts playing within a second, while the copy is being written**. When the copy is done,
+  the player switches to it at the same moment, and you can seek anywhere. Reopening the file is instant.
+- **Full quality in one key.** <kbd>W</kbd> (or *↗ Original in browser*) sends the original file, unconverted, to
+  your own browser, whose system decoders play H.264, AAC and HEVC in hardware. Or set `playWithSound.playIn` to
+  `browser` to always play there.
+- **Works over Remote - SSH, WSL, containers and Codespaces.** Files stay where they are; VS Code forwards the
   private port to your machine.
-- **Opens by itself.** Open a media file in VS Code and the player opens in your browser. The VS Code tab shows
-  what the file is, with buttons to play it again or copy the link.
 - **A player built for reviewing films**:
   - frame stepping, speeds from 0.25× to 3×, and the common keyboard shortcuts;
   - an **A–B loop** to repeat one line;
   - a **waveform** of the sound under the player, to click or drag to a line or a pause;
-  - **save any frame** as a full-resolution PNG next to the file;
+  - **save any frame** as a full-resolution PNG next to the file, taken from the original;
   - **phone safe areas** for vertical films: what Instagram Stories (measured) or Reels and Shorts (estimated)
     cover, and where text stays readable;
-  - **picture in picture**, to keep the film floating over VS Code while you work;
-  - **resumes** where you stopped, and shows the file's resolution, frame rate, codecs, length and bit rate.
-- **Private.** The server listens on `127.0.0.1` only, serves only the files you opened, each under a random
-  token, and nothing is uploaded anywhere.
+  - **picture in picture**, **resumes** where you stopped, and shows the file's resolution, frame rate, codecs,
+    length and bit rate.
+- **Private.** The player is served from `127.0.0.1` only, each file under a random token, and nothing is uploaded.
 
 ## Install
 
@@ -53,10 +52,9 @@ code --install-extension chistara.play-with-sound
 
 ## Requirements
 
-- A browser: Safari, Chrome, Edge or Firefox. Safari and Chrome play the widest range (H.264, HEVC, AAC). No
-  browser plays `.avi`, and some `.mkv` files play only in Chrome.
-- Optional: `ffmpeg` and `ffprobe` on the machine where the files are (the remote host in Remote - SSH), for the
-  waveform, the file details and saving frames. Playback works without them.
+`ffmpeg` and `ffprobe` on the machine where the files are (the remote host in Remote - SSH). They make the copies
+VS Code can play, the waveform, the file details and saved frames. Files VS Code can decode, and playing in the
+browser, need neither.
 
 | System | Install ffmpeg |
 |---|---|
@@ -67,7 +65,7 @@ code --install-extension chistara.play-with-sound
 
 ## Usage
 
-- **Open a media file** from the Explorer. The player opens in your browser.
+- **Open a media file** from the Explorer. It plays in the editor tab.
 - **Right-click a file → Play in Browser (Original Quality)** works for any media file, whichever editor it
   opens in.
 - **Copy the link** from the tab, or with `Play with Sound: Copy Player Link`, to open it in another browser on
@@ -81,7 +79,6 @@ code --install-extension chistara.play-with-sound
 
 ## Keyboard
 
-In the player page:
 
 | Key | Action |
 |---|---|
@@ -101,34 +98,37 @@ In the player page:
 | <kbd>G</kbd> | Phone safe areas (vertical films): off → Story → Reels / Shorts |
 | <kbd>A</kbd> / <kbd>B</kbd> | Mark the start / end of a part to repeat (A–B loop) |
 | <kbd>Esc</kbd> | Stop the A–B loop |
+| <kbd>W</kbd> | The original in your browser, full quality (inside VS Code) |
 | <kbd>?</kbd> | Show the keys |
 
 ## Settings
 
 | Setting | Default | Description |
 |---|---|---|
-| `playWithSound.openAutomatically` | `true` | Open the player in the browser as soon as a media file is opened. Off: the tab shows a button instead. |
-| `playWithSound.ffmpegPath` | `ffmpeg` | Path to `ffmpeg`, for the waveform and saved frames. |
-| `playWithSound.ffprobePath` | `ffprobe` | Path to `ffprobe`, for the file details. |
+| `playWithSound.playIn` | `vscode` | `vscode`: play in the editor tab. `browser`: play the original in your browser. |
+| `playWithSound.ffmpegPath` | `ffmpeg` | Path to `ffmpeg`. |
+| `playWithSound.ffprobePath` | `ffprobe` | Path to `ffprobe`. |
+| `playWithSound.systemdSlice` | *(empty)* | Linux: make copies inside this systemd slice. Empty runs them under `nice`. |
 
 ## How it works
 
 1. Opening a file starts a small HTTP server in the extension host, on `127.0.0.1` with a random port, and
-   registers the file under a random token.
-2. `vscode.env.asExternalUri` makes that address reachable from your machine (in a remote window it forwards the
-   port), and `vscode.env.openExternal` opens it in your browser.
-3. The page plays `media`, the original file served with byte ranges. It asks the extension for the file's details
-   (`ffprobe`), the waveform (`ffmpeg`, decoded once) and the saved position, and posts frames to save and the
-   position to remember.
+   registers the file under a random token. `vscode.env.asExternalUri` makes it reachable from your machine.
+2. The editor tab shows the player page in a frame, the way VS Code's Simple Browser shows pages.
+3. The page asks for the file's codecs (`ffprobe`) and checks what its player decodes. It plays the original
+   (`media`, served with byte ranges) when it can; otherwise it plays `copy`, a VP8 + Vorbis copy that the server
+   streams while ffmpeg writes it, then switches to the finished copy. Copies live in `~/.cache/play-with-sound`
+   for 7 days, up to 3 GB.
+4. The page also asks for the waveform, the saved position, and posts frames to save.
 
 ## Troubleshooting
 
 | You see | Do this |
 |---|---|
-| The browser does not open | Use *Copy link* in the tab and paste it into your browser. |
-| `this browser cannot decode this file (code 4)` | Try Safari or Chrome. No browser plays `.avi`. |
-| `the file could not be loaded` | The player needs VS Code open: the file is served by the extension. Reopen it from VS Code. |
-| No waveform or file details | Install `ffmpeg` on the machine where the files are, or set its path. |
+| `could not make a copy this player can decode` | Install `ffmpeg` where the files are, or press ↗ to play the original in your browser. |
+| `this browser cannot decode this file (code 4)` | In a browser: try Safari or Chrome. No browser plays `.avi`. |
+| `the file could not be loaded` | The player needs VS Code open: the file is served by the extension. |
+| No waveform or file details | Install `ffmpeg` and `ffprobe` where the files are, or set their paths. |
 
 ## Contributing
 

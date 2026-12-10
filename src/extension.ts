@@ -1,9 +1,8 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
-import { describe, formatDetails, saveFrame, waveform } from './core'
+import { COPY_DIR, type Copy, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
 import { PlayerServer } from './server'
 import { Positions } from './positions'
 
@@ -18,7 +17,8 @@ function config() {
   return {
     ffmpegPath: c.get<string>('ffmpegPath') || 'ffmpeg',
     ffprobePath: c.get<string>('ffprobePath') || 'ffprobe',
-    openAutomatically: c.get<boolean>('openAutomatically') ?? true,
+    playIn: c.get<string>('playIn') === 'browser' ? ('browser' as const) : ('vscode' as const),
+    slice: c.get<string>('systemdSlice') || '',
   }
 }
 
@@ -37,11 +37,28 @@ async function playerUrl(file: string): Promise<string> {
       return undefined
     })
     let lastLogged = 0
+    let copy: Copy | undefined
     local = await server.open({
       file,
       info: async () => {
         const d = await details
-        return d ? formatDetails(d) : ''
+        return { text: d ? formatDetails(d) : '', videoCodec: d?.videoCodec, audioCodec: d?.audioCodec }
+      },
+      copy: async () => {
+        const d = await details
+        if (!d) throw new Error('ffprobe could not read the file')
+        if (!copy) {
+          copy = startCopy(file, d, { ffmpegPath: c.ffmpegPath, slice: c.slice })
+          log.appendLine(`${path.basename(file)}: making a VP8 + Vorbis copy for VS Code's player`)
+          copy.done.then(
+            (p) => log.appendLine(`${path.basename(file)}: copy ready ${p}`),
+            (err) => log.appendLine(`${path.basename(file)}: copy failed: ${String(err)}`),
+          )
+        }
+        return copy
+      },
+      browser: async (t) => {
+        await openInBrowser(file, t)
       },
       peaks: async () => {
         const d = await details
@@ -73,10 +90,10 @@ async function playerUrl(file: string): Promise<string> {
  * Opens the file's player in the user's own browser, whose system decoders play H.264, AAC and
  * HEVC in hardware: the original, unconverted, at full quality.
  */
-async function openInBrowser(file: string): Promise<boolean> {
+async function openInBrowser(file: string, t = 0): Promise<boolean> {
   try {
-    const url = await playerUrl(file)
-    log.appendLine(`open in browser ${path.basename(file)}`)
+    const url = (await playerUrl(file)) + (t > 1 ? `#t=${t.toFixed(1)}` : '')
+    log.appendLine(`open in browser ${path.basename(file)}${t > 1 ? ` at ${t.toFixed(0)} s` : ''}`)
     if (!(await vscode.env.openExternal(vscode.Uri.parse(url, true)))) throw new Error('the browser did not open')
     return true
   } catch (e) {
@@ -95,7 +112,12 @@ async function announceFrame(out: string): Promise<void> {
 /** Files opened in the browser in the last half minute: a tab resolved twice opens one window. */
 const recentlyOpened = new Map<string, number>()
 
-/** The editor tab: a small card that opens the player in the browser and says it did. */
+/**
+ * The editor tab. By default it shows the player page itself, in a frame (as VS Code's own
+ * Simple Browser shows pages); the page plays the original where VS Code's player decodes it and a
+ * VP8 + Vorbis copy otherwise. With `playIn: browser` the tab is a small card and the player opens
+ * in the user's browser.
+ */
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
     return { uri, dispose() {} }
@@ -106,7 +128,6 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     const name = path.basename(file)
     log.appendLine(`open ${file}`)
     panel.webview.options = { enableScripts: true, localResourceRoots: [] }
-    panel.webview.html = card(name)
     let closed = false
     panel.onDidDispose(() => {
       closed = true
@@ -121,17 +142,51 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
         post({ type: 'copied' })
       }
     })
+    if (config().playIn === 'vscode') {
+      try {
+        panel.webview.html = framed(name, (await playerUrl(file)) + '?in=vscode')
+      } catch (e) {
+        log.appendLine(`player unavailable for ${name}: ${String(e)}`)
+        panel.webview.html = card(name)
+      }
+      return
+    }
+    panel.webview.html = card(name)
     void describe(file, config().ffprobePath)
       .then((d) => post({ type: 'info', text: formatDetails(d) }))
       .catch(() => {})
     const last = recentlyOpened.get(file) ?? 0
-    if (config().openAutomatically && Date.now() - last > 30_000) {
+    if (Date.now() - last > 30_000) {
       recentlyOpened.set(file, Date.now())
       post({ type: 'state', opened: await openInBrowser(file) })
     } else {
       post({ type: 'state', opened: false })
     }
   }
+}
+
+/** The player page in a frame filling the tab; keys go to it once it has focus. */
+function framed(name: string, url: string): string {
+  const nonce = randomBytes(16).toString('hex')
+  const origin = new URL(url).origin
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+  const csp = `default-src 'none'; frame-src ${origin}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<style nonce="${nonce}">html, body, iframe { margin: 0; padding: 0; border: 0; width: 100%; height: 100%; overflow: hidden; display: block; }</style>
+</head>
+<body>
+<iframe id="player" src="${esc(url)}" title="${esc(name)}" allow="autoplay; fullscreen; picture-in-picture"></iframe>
+<script nonce="${nonce}">
+  const frame = document.getElementById('player')
+  frame.addEventListener('load', () => frame.focus())
+  window.addEventListener('focus', () => frame.focus())
+</script>
+</body>
+</html>`
 }
 
 function card(name: string): string {
@@ -186,13 +241,11 @@ export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel('Play with Sound')
   server = new PlayerServer(vscode.Uri.joinPath(context.extensionUri, 'media').fsPath)
   positions = new Positions(context.globalState)
-  // Versions before 2.0 kept converted copies here; the browser plays originals, so they go.
-  const oldCopies = path.join(os.homedir(), '.cache', 'play-with-sound')
-  if (fs.existsSync(oldCopies)) {
-    fs.promises
-      .rm(oldCopies, { recursive: true, force: true })
-      .then(() => log.appendLine(`removed the converted copies of version 1 (${oldCopies})`))
-      .catch((e) => log.appendLine(`could not remove ${oldCopies}: ${String(e)}`))
+  try {
+    const removed = pruneCopies(COPY_DIR)
+    if (removed.length) log.appendLine(`removed ${removed.length} old copies`)
+  } catch (err) {
+    log.appendLine(`could not tidy ${COPY_DIR}: ${String(err)}`)
   }
   const target = (uri?: vscode.Uri) => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab
