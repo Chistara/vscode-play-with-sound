@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
-import { DEFAULT_CACHE_DIR, playableCopy, playsNatively, pruneCache } from './core'
+import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache } from './core'
 import { FileStreamServer } from './stream'
 
 const VIEW_TYPE = 'playWithSound.player'
@@ -54,6 +54,11 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     }
     panel.webview.html = page(panel.webview, media, name, streamOrigin)
     const post = (m: unknown) => void panel.webview.postMessage(m)
+
+    // The info strip describes the original file; it needs ffprobe, and the player works without it.
+    void describe(file, config().ffprobePath)
+      .then((d) => post({ type: 'info', text: formatDetails(d) }))
+      .catch((e) => log.appendLine(`info unavailable for ${name}: ${String(e)}`))
 
     try {
       let target = file
@@ -134,6 +139,7 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
   <button id="pip" type="button" title="Picture in picture (P)">⧉ Picture in picture</button>
   <button id="pop" type="button" title="Floating window, always on top (O)">⇱ Floating window</button>
 </div>
+<div id="info" hidden></div>
 <div id="status">${esc(name)}: preparing…</div>
 <script nonce="${nonce}" src="${script}"></script>
 </body>

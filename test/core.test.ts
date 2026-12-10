@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cacheKey, ffmpegArgs, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
+import { cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, parseRate, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -144,5 +144,33 @@ describe.skipIf(!hasFfmpeg())('playableCopy (needs ffmpeg with libvpx and libopu
     await expect(
       playableCopy(src, { cacheDir: path.join(dir, 'c'), ffmpegPath: '/nonexistent/ffmpeg', slice: '' }),
     ).rejects.toThrow()
+  })
+})
+
+describe('media details', () => {
+  it('reads frame rates', () => {
+    expect(parseRate('30000/1001')).toBe(29.97)
+    expect(parseRate('25/1')).toBe(25)
+    expect(parseRate('0/0')).toBeUndefined()
+    expect(parseRate(undefined)).toBeUndefined()
+  })
+  it('describes a vertical film with sound, ignoring a cover picture', () => {
+    const d = detailsFromProbe({
+      streams: [
+        { codec_type: 'video', codec_name: 'mjpeg', width: 300, height: 300, disposition: { attached_pic: 1 } },
+        { codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, avg_frame_rate: '30/1' },
+        { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2 },
+      ],
+      format: { duration: '29.43', size: '9942153', bit_rate: '2702000' },
+    })
+    expect(formatDetails(d)).toBe('1080×1920 · 30 fps · h264 + aac 48 kHz stereo · 0:29 · 9.5 MB · 2.7 Mb/s')
+  })
+  it('names a film without a sound track', () => {
+    const d = detailsFromProbe({ streams: [{ codec_type: 'video', codec_name: 'vp9', width: 640, height: 360 }], format: { duration: '3725' } })
+    expect(formatDetails(d)).toBe('640×360 · vp9 · no sound track · 1:02:05')
+  })
+  it('describes an audio file', () => {
+    const d = detailsFromProbe({ streams: [{ codec_type: 'audio', codec_name: 'mp3', sample_rate: '44100', channels: 1 }], format: { duration: '61', size: '980000' } })
+    expect(formatDetails(d)).toBe('mp3 44.1 kHz mono · 1:01 · 957 KB')
   })
 })

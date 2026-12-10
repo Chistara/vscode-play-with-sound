@@ -69,6 +69,109 @@ export async function probe(file: string, ffprobePath = 'ffprobe'): Promise<Medi
   }
 }
 
+export interface MediaDetails {
+  width?: number
+  height?: number
+  /** Frames per second, rounded to 3 decimals. */
+  fps?: number
+  videoCodec?: string
+  audioCodec?: string
+  /** Audio sample rate in Hz and channel count. */
+  sampleRate?: number
+  channels?: number
+  duration: number
+  bytes: number
+  /** Overall bit rate in bits per second. */
+  bitRate?: number
+}
+
+/** Parses ffprobe's `num/den` frame rate. */
+export function parseRate(rate: string | undefined): number | undefined {
+  const m = /^(\d+)(?:\/(\d+))?$/.exec(rate ?? '')
+  if (!m) return undefined
+  const value = Number(m[1]) / Number(m[2] ?? 1)
+  return Number.isFinite(value) && value > 0 ? Math.round(value * 1000) / 1000 : undefined
+}
+
+/** What the info strip under the player shows: the ORIGINAL file's streams, not the copy's. */
+export async function describe(file: string, ffprobePath = 'ffprobe'): Promise<MediaDetails> {
+  const { stdout } = await execFileAsync(ffprobePath, [
+    '-v', 'error',
+    '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,sample_rate,channels,disposition:format=duration,size,bit_rate',
+    '-of', 'json',
+    file,
+  ])
+  return detailsFromProbe(JSON.parse(stdout))
+}
+
+interface ProbeJson {
+  streams?: {
+    codec_type?: string
+    codec_name?: string
+    width?: number
+    height?: number
+    avg_frame_rate?: string
+    r_frame_rate?: string
+    sample_rate?: string
+    channels?: number
+    disposition?: { attached_pic?: number }
+  }[]
+  format?: { duration?: string; size?: string; bit_rate?: string }
+}
+
+export function detailsFromProbe(json: ProbeJson): MediaDetails {
+  const streams = json.streams ?? []
+  const v = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
+  const a = streams.find((s) => s.codec_type === 'audio')
+  const num = (x: string | undefined) => (x && Number.isFinite(Number(x)) ? Number(x) : undefined)
+  return {
+    width: v?.width,
+    height: v?.height,
+    fps: v ? parseRate(v.avg_frame_rate) ?? parseRate(v.r_frame_rate) : undefined,
+    videoCodec: v?.codec_name,
+    audioCodec: a?.codec_name,
+    sampleRate: num(a?.sample_rate),
+    channels: a?.channels,
+    duration: num(json.format?.duration) ?? 0,
+    bytes: num(json.format?.size) ?? 0,
+    bitRate: num(json.format?.bit_rate),
+  }
+}
+
+/** One line for the info strip, e.g. «1080×1920 · 30 fps · h264 + aac 48 kHz stereo · 0:29 · 9.5 MB · 2.6 Mb/s». */
+export function formatDetails(d: MediaDetails): string {
+  const parts: string[] = []
+  if (d.width && d.height) parts.push(`${d.width}×${d.height}`)
+  if (d.fps) parts.push(`${d.fps} fps`)
+  const audio = d.audioCodec
+    ? [d.audioCodec, d.sampleRate ? `${Math.round(d.sampleRate / 100) / 10} kHz` : '', d.channels === 1 ? 'mono' : d.channels === 2 ? 'stereo' : d.channels ? `${d.channels} ch` : '']
+        .filter(Boolean)
+        .join(' ')
+    : ''
+  const codecs = [d.videoCodec, audio].filter(Boolean).join(' + ')
+  if (codecs) parts.push(codecs)
+  if (!d.audioCodec && d.videoCodec) parts.push('no sound track')
+  if (d.duration) {
+    const s = Math.round(d.duration)
+    const h = Math.floor(s / 3600)
+    const m = Math.floor((s % 3600) / 60)
+    const sec = String(s % 60).padStart(2, '0')
+    parts.push(h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`)
+  }
+  if (d.bytes) {
+    const units = ['B', 'KB', 'MB', 'GB']
+    let n = d.bytes
+    let u = 0
+    while (n >= 1024 && u < units.length - 1) {
+      n /= 1024
+      u++
+    }
+    parts.push(`${n < 10 && u ? n.toFixed(1) : Math.round(n)} ${units[u]}`)
+  }
+  if (d.bitRate) parts.push(`${(d.bitRate / 1e6).toFixed(1)} Mb/s`)
+  return parts.join(' · ')
+}
+
 /** ffmpeg arguments for the playable copy. A file without a picture gets Opus audio alone. */
 export function ffmpegArgs(input: string, output: string, info: MediaInfo): string[] {
   const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]

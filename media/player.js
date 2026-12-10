@@ -159,6 +159,11 @@
 
   window.addEventListener('message', (event) => {
     const m = event.data
+    if (m.type === 'info') {
+      const info = /** @type {HTMLElement} */ (document.getElementById('info'))
+      info.textContent = m.text
+      info.hidden = !m.text
+    }
     if (m.type === 'progress') status.textContent = `${name}: making a copy with sound… ${m.pct}%`
     if (m.type === 'ready') {
       sources = m.sources

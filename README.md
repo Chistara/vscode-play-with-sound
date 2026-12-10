@@ -27,6 +27,8 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
   in-memory copy.
 - **Window in window.** Float the film in picture-in-picture, or move the player into its own always-on-top
   window, and keep watching while you work.
+- **Shows what the file is.** A strip under the player gives the original's resolution, frame rate, codecs, sample
+  rate, length, size and bit rate, and says plainly when a film has no sound track.
 - **Keeps its cache small.** Copies unused for 7 days, or past 3 GB, are removed. Both limits are settings.
 - **Is private.** Nothing leaves your machine: there is no network access, telemetry or upload.
 

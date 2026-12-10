@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
 - Window in window: *Picture in picture* (<kbd>P</kbd>) floats the film above every app where the client allows it;
   otherwise, and with *Floating window* (<kbd>O</kbd>), the player moves into its own VS Code window kept always on
   top (VS Code 1.86+). Also the command *Play with Sound: Move Player to a Floating Window*.
+- An info strip under the player describes the original file: resolution, frame rate, video and audio codecs,
+  sample rate and channels, length, size and bit rate, or that it has no sound track.
 
 ## [1.3.0] - 2026-12-10
 

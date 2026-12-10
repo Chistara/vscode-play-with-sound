@@ -17,7 +17,7 @@ body {
 
 video {
   max-width: 100%;
-  max-height: calc(100vh - 76px);
+  max-height: calc(100vh - 96px);
   background: #000;
 }
 
@@ -46,6 +46,17 @@ button:hover {
 }
 
 button[hidden] {
+  display: none;
+}
+
+#info {
+  padding-top: 6px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+#info[hidden] {
   display: none;
 }
 
