@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-10
 
 ### Added
 - Keyboard controls in the player: <kbd>Space</kbd>/<kbd>K</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 5 s,
@@ -57,4 +57,5 @@ First public release.
 - A custom editor for `.mp4`, `.mov`, `.m4v`, `.mkv`, `.avi`, `.m4a` and `.aac` that plays a VP9/Opus WebM copy
   made with ffmpeg, once per file version, with conversion progress and a self-pruning cache.
 
+[1.4.0]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v1.3.0

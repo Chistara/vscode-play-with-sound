@@ -1,8 +1,8 @@
 {
   "name": "play-with-sound",
   "displayName": "Play with Sound",
-  "description": "Watch and hear .mp4, .mov, .mkv, .m4a and other media inside VS Code, with sound. VS Code's built-in player cannot decode AAC or H.264, so this plays a converted copy.",
-  "version": "1.3.0",
+  "description": "Watch and hear .mp4, .mov, .mkv, .m4a and other media inside VS Code, with sound, picture-in-picture, frame stepping and phone safe areas. VS Code's built-in player cannot decode AAC or H.264, so this plays a converted copy.",
+  "version": "1.4.0",
   "publisher": "chistara",
   "author": "Chistara (hoghogh.ai)",
   "license": "MIT",
