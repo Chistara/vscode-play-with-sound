@@ -1,8 +1,8 @@
 {
   "name": "play-with-sound",
   "displayName": "Play with Sound",
-  "description": "Watch and hear .mp4, .mov, .mkv, .m4a and other media inside VS Code, with sound, picture-in-picture, frame stepping and phone safe areas. VS Code's built-in player cannot decode AAC or H.264, so this plays a converted copy.",
-  "version": "1.4.0",
+  "description": "Play .mp4, .mov, .mkv, .m4a and other media from VS Code in your own browser: the original file, at full quality, with sound, frame stepping, A–B loops, a waveform and phone safe areas. Works over Remote - SSH.",
+  "version": "2.0.0",
   "publisher": "chistara",
   "author": "Chistara (hoghogh.ai)",
   "license": "MIT",
@@ -28,12 +28,13 @@
     "audio",
     "mp4",
     "aac",
+    "h264",
     "player",
     "media",
     "preview",
     "sound",
     "remote",
-    "ffmpeg"
+    "ssh"
   ],
   "galleryBanner": {
     "color": "#16213a",
@@ -99,27 +100,17 @@
     "commands": [
       {
         "command": "playWithSound.open",
-        "title": "Open with Play with Sound",
+        "title": "Play in Browser (Original Quality)",
         "category": "Play with Sound"
       },
       {
-        "command": "playWithSound.clearCache",
-        "title": "Clear Converted Copies",
+        "command": "playWithSound.copyLink",
+        "title": "Copy Player Link",
         "category": "Play with Sound"
       },
       {
         "command": "playWithSound.showLog",
         "title": "Show Log",
-        "category": "Play with Sound"
-      },
-      {
-        "command": "playWithSound.popOut",
-        "title": "Move Player to a Floating Window",
-        "category": "Play with Sound"
-      },
-      {
-        "command": "playWithSound.watchInBrowser",
-        "title": "Watch the Original in the Browser (Full Quality)",
         "category": "Play with Sound"
       }
     ],
@@ -127,11 +118,6 @@
       "explorer/context": [
         {
           "command": "playWithSound.open",
-          "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
-          "group": "navigation"
-        },
-        {
-          "command": "playWithSound.watchInBrowser",
           "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
           "group": "navigation"
         }
@@ -142,11 +128,7 @@
           "when": "false"
         },
         {
-          "command": "playWithSound.popOut",
-          "when": "activeCustomEditorId == playWithSound.player"
-        },
-        {
-          "command": "playWithSound.watchInBrowser",
+          "command": "playWithSound.copyLink",
           "when": "activeCustomEditorId == playWithSound.player"
         }
       ]
@@ -157,29 +139,17 @@
         "playWithSound.ffmpegPath": {
           "type": "string",
           "default": "ffmpeg",
-          "markdownDescription": "Path to the `ffmpeg` executable on the machine where the files are (the remote host in Remote - SSH)."
+          "markdownDescription": "Path to `ffmpeg` on the machine where the files are (the remote host in Remote - SSH). Used for the waveform and for saving frames; playback does not need it."
         },
         "playWithSound.ffprobePath": {
           "type": "string",
           "default": "ffprobe",
-          "markdownDescription": "Path to the `ffprobe` executable."
+          "markdownDescription": "Path to `ffprobe`. Used for the line that describes the file; playback does not need it."
         },
-        "playWithSound.systemdSlice": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Linux only: run conversions inside this systemd slice (for example a low-priority batch slice). Empty runs them under `nice`."
-        },
-        "playWithSound.cache.maxDays": {
-          "type": "number",
-          "default": 7,
-          "minimum": 0,
-          "description": "Converted copies unused for this many days are removed."
-        },
-        "playWithSound.cache.maxSizeGB": {
-          "type": "number",
-          "default": 3,
-          "minimum": 0,
-          "description": "The least recently used copies are removed when the cache grows past this size."
+        "playWithSound.openAutomatically": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the player in the browser as soon as a media file is opened. Off: the tab shows a button instead."
         }
       }
     }

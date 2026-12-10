@@ -3,31 +3,34 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-10
+
+A new design: the original file plays in your own browser, and nothing is converted.
+
+### Changed
+
+- **Media plays in your browser, at full quality.** VS Code's player lacks the licensed decoders (H.264, AAC, and
+  on some builds VP9 and Opus), so every film had to be converted, which cost time and quality. Your browser has
+  those decoders in hardware. Opening a media file now serves the original to a player page in your browser,
+  through a private loopback server that VS Code forwards in remote windows. Playback starts at once and seeks
+  anywhere.
+- The VS Code tab is now a small card: what the file is, *Play in browser* and *Copy link*.
+- The player page keeps every review tool: keyboard shortcuts, frame stepping, speeds, A–B loop, waveform, saving
+  frames, phone safe areas, picture in picture and resuming. <kbd>?</kbd> lists the keys.
 
 ### Added
 
-- **Watch the original in the browser (full quality)**: a button, the <kbd>W</kbd> key, an Explorer menu item and
-  a command. The original file goes unconverted to your own browser, whose system decoders play H.264, AAC and
-  HEVC in hardware: original quality, instant start, seeking anywhere. In a remote window the port is forwarded
-  to your machine. It continues from where the player was.
+- A waveform under the player: click or drag on it to seek.
+- A–B loop: <kbd>A</kbd> marks the start of a part, <kbd>B</kbd> its end, and it repeats until <kbd>Esc</kbd>.
+- `Play with Sound: Copy Player Link`, and the `playWithSound.openAutomatically` setting.
 
-### Fixed
+### Removed
 
-- Films no longer fail with "cannot decode (code 4)" on VS Code builds without VP9 and Opus (seen on VS Code
-  1.150 for macOS). The player now asks the client what it decodes and makes the copy in a format it plays:
-  VP9 + Opus where available, otherwise VP8 + Vorbis. A `.webm` the client cannot decode is converted too, and if
-  a copy still does not play, it is remade as VP8 + Vorbis by itself.
-- VP8 copies are made about 60 times faster: libvpx's VP8 encoder, given no thread count, spent ~15× the CPU.
-  A 30-second 1080×1920 film now takes about 4 s instead of minutes.
-- Closing a tab while its copy is being made no longer logs an error; the copy still finishes for next time.
-
-### Added
-
-- A waveform under the player: the outline of the sound, the played part filled in, and a playhead. Click or drag
-  on it to seek. It is read from the original file in the background and shown once ready.
-- A–B loop: press <kbd>A</kbd> at the start of a part and <kbd>B</kbd> at its end, and it repeats until
-  <kbd>Esc</kbd>. The part is shaded on the waveform. For reviewing one line of a film.
+- Conversion and its cache: the settings `playWithSound.systemdSlice`, `playWithSound.cache.maxDays` and
+  `playWithSound.cache.maxSizeGB`, and the command *Clear Converted Copies*. Version 1's copies in
+  `~/.cache/play-with-sound` are deleted on first start.
+- The floating VS Code window: picture in picture in the browser does the same, over every app.
+- ffmpeg is no longer needed to play anything; it is used only for the waveform, file details and saved frames.
 
 ## [1.4.0] - 2026-12-10
 
