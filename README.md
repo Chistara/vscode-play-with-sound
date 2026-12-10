@@ -55,6 +55,22 @@ Files VS Code can already play (`.webm`, `.mp3`, `.wav`, …) work without ffmpe
 | `Play with Sound: Clear Converted Copies` | Deletes every cached copy. |
 | `Play with Sound: Show Log` | Opens the log: each file opened, conversions, and a diagnosis when a file cannot be played. |
 
+## Keyboard
+
+| Key | Action |
+|---|---|
+| <kbd>Space</kbd> / <kbd>K</kbd> | Play / pause |
+| <kbd>←</kbd> / <kbd>→</kbd> | Back / forward 5 s |
+| <kbd>J</kbd> / <kbd>L</kbd> | Back / forward 10 s |
+| <kbd>,</kbd> / <kbd>.</kbd> | One frame back / forward (pauses) |
+| <kbd>0</kbd>–<kbd>9</kbd> | Jump to 0 %–90 % |
+| <kbd>Home</kbd> / <kbd>End</kbd> | Start / end |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Volume |
+| <kbd>M</kbd> | Mute |
+| <kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd> | Slower / faster / normal speed |
+| <kbd>R</kbd> | Loop |
+| <kbd>F</kbd> | Full screen |
+
 ## Settings
 
 | Setting | Default | Description |

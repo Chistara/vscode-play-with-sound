@@ -91,6 +91,46 @@
   })
   video.addEventListener('playing', () => say(`${name} · playing with sound`))
 
+  // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
+  const FRAME = 1 / 30
+  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
+  const seek = (/** @type {number} */ t) => {
+    video.currentTime = Math.min(Math.max(0, t), video.duration || t)
+  }
+  const setSpeed = (/** @type {number} */ step) => {
+    const i = SPEEDS.indexOf(video.playbackRate)
+    video.playbackRate = SPEEDS[Math.min(Math.max(0, (i < 0 ? 3 : i) + step), SPEEDS.length - 1)]
+    status.textContent = `${name} · speed ${video.playbackRate}×`
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || video.hidden) return
+    const actions = /** @type {Record<string, () => void>} */ ({
+      ' ': () => (video.paused ? video.play().catch(() => {}) : video.pause()),
+      k: () => (video.paused ? video.play().catch(() => {}) : video.pause()),
+      ArrowLeft: () => seek(video.currentTime - 5),
+      ArrowRight: () => seek(video.currentTime + 5),
+      j: () => seek(video.currentTime - 10),
+      l: () => seek(video.currentTime + 10),
+      ',': () => { video.pause(); seek(video.currentTime - FRAME) },
+      '.': () => { video.pause(); seek(video.currentTime + FRAME) },
+      Home: () => seek(0),
+      End: () => seek(video.duration),
+      ArrowUp: () => { video.volume = Math.min(1, video.volume + 0.1) },
+      ArrowDown: () => { video.volume = Math.max(0, video.volume - 0.1) },
+      m: () => { video.muted = !video.muted },
+      '[': () => setSpeed(-1),
+      ']': () => setSpeed(1),
+      '\\': () => { video.playbackRate = 1; setSpeed(0) },
+      r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
+      f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
+    })
+    const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1
+    const act = actions[e.key] ?? (digit >= 0 ? () => seek((video.duration || 0) * digit / 10) : undefined)
+    if (!act) return
+    e.preventDefault()
+    act()
+  })
+
   window.addEventListener('message', (event) => {
     const m = event.data
     if (m.type === 'progress') status.textContent = `${name}: making a copy with sound… ${m.pct}%`
