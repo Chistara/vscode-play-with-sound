@@ -1,8 +1,22 @@
-/* The player page in the user's browser: a dark, quiet frame around the film. */
+/*
+ * The player: the film fills the space, one quiet control bar below it. Inside VS Code every colour
+ * comes from the user's theme; in a browser the fallbacks give a dark frame.
+ */
 :root {
   color-scheme: dark;
-  --vscode-progressBar-background: #4aa3ff;
-  --vscode-descriptionForeground: #9aa0a6;
+  --bg: var(--vscode-editor-background, #101113);
+  --fg: var(--vscode-foreground, #d4d4d4);
+  --muted: var(--vscode-descriptionForeground, #9a9a9a);
+  --accent: var(--vscode-progressBar-background, #4aa3ff);
+  --hover: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.09));
+  --focus: var(--vscode-focusBorder, #4aa3ff);
+  --menu-bg: var(--vscode-menu-background, #222326);
+  --menu-fg: var(--vscode-menu-foreground, var(--fg));
+  --menu-sel: var(--vscode-menu-selectionBackground, #04395e);
+  --menu-sel-fg: var(--vscode-menu-selectionForeground, #fff);
+  --menu-border: var(--vscode-menu-border, rgba(255, 255, 255, 0.08));
+  --shadow: var(--vscode-widget-shadow, rgba(0, 0, 0, 0.5));
+  --mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 
 html,
@@ -12,143 +26,298 @@ body {
 }
 
 body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--vscode-editor-background, #121417);
-  color: var(--vscode-foreground, #ccc);
+  background: var(--bg);
+  color: var(--fg);
   font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif);
   font-size: var(--vscode-font-size, 13px);
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* The film: as large as the space allows, never cropped. */
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
 }
 
 video {
+  display: block;
   max-width: 100%;
-  max-height: calc(100vh - 170px);
+  max-height: 100%;
   background: #000;
-}
-
-#stage {
-  position: relative;
-  display: inline-block;
-  line-height: 0;
+  cursor: pointer;
 }
 
 #zones {
   position: absolute;
-  left: 0;
-  top: 0;
   pointer-events: none;
 }
 
-#zones[hidden] {
-  display: none;
-}
-
-#tools {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px 8px;
-  padding-top: 8px;
-}
-
-#tools[hidden] {
-  display: none;
-}
-
-button {
-  background: var(--vscode-button-secondaryBackground, #3a3d41);
-  color: var(--vscode-button-secondaryForeground, #fff);
+#bigplay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
   border: none;
-  border-radius: 2px;
-  padding: 4px 10px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+#bigplay:hover {
+  transform: scale(1.06);
+  background: rgba(0, 0, 0, 0.7);
+}
+
+#bigplay svg {
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+}
+
+/* Short notes over the top of the film; they fade on their own. */
+#toast {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  max-width: calc(100% - 24px);
+  transform: translate(-50%, -6px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(20, 20, 22, 0.86);
+  color: #f2f2f2;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  backdrop-filter: blur(6px);
+}
+
+#toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#toast.error {
+  background: var(--vscode-inputValidation-errorBackground, rgba(90, 20, 24, 0.94));
+  pointer-events: auto;
+}
+
+/* The control bar. */
+#controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+
+#controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
   font: inherit;
   cursor: pointer;
 }
 
-button:hover {
-  background: var(--vscode-button-secondaryHoverBackground, #45494e);
+#controls button.icon {
+  width: 28px;
+  padding: 0;
 }
 
-button[hidden] {
-  display: none;
+#controls button.text {
+  min-width: 34px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-#wave {
-  margin-top: 8px;
+#controls button:hover,
+#controls button[aria-expanded='true'] {
+  background: var(--hover);
+}
+
+button:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+#controls svg {
+  width: 16px;
+  height: 16px;
+}
+
+#time {
+  padding: 0 6px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#seek {
+  flex: 1;
+  min-width: 60px;
+  height: 32px;
+  margin: 0 6px;
   cursor: pointer;
   touch-action: none;
 }
 
-#wave[hidden] {
-  display: none;
+#wave {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The menu of rarer tools, above the bar's right end. */
+#menu {
+  position: absolute;
+  right: 8px;
+  bottom: 48px;
+  min-width: 250px;
+  padding: 4px;
+  border: 1px solid var(--menu-border);
+  border-radius: 6px;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: 0 6px 20px var(--shadow);
+  z-index: 2;
+}
+
+#menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#menu button:hover,
+#menu button:focus-visible {
+  background: var(--menu-sel);
+  color: var(--menu-sel-fg);
+  outline: none;
+}
+
+#menu kbd {
+  margin-left: auto;
+  padding-left: 16px;
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.65;
 }
 
 #info {
-  padding-top: 6px;
-  font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 12px;
-  opacity: 0.75;
+  margin: 4px 0 0;
+  padding: 7px 10px 5px;
+  border-top: 1px solid var(--menu-border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
-#info[hidden] {
-  display: none;
-}
-
-#status {
-  padding: 8px;
-  opacity: 0.85;
-}
-
+/* The keys, in a card over the film. */
 #help {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
+  position: absolute;
+  right: 12px;
+  bottom: 52px;
   padding: 12px 16px;
+  border: 1px solid var(--menu-border);
   border-radius: 8px;
-  background: rgba(30, 33, 38, 0.96);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  line-height: 1.7;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  box-shadow: 0 8px 24px var(--shadow);
+  line-height: 1.75;
   font-size: 12px;
+  z-index: 2;
 }
 
-#help[hidden] {
-  display: none;
-}
-
-kbd {
+#help kbd {
   display: inline-block;
   min-width: 7.5em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #fff;
+  font-family: var(--mono);
 }
 
-/* Narrow places (the side panel): icon buttons, names in their tooltips; details wrap. */
-@media (max-width: 520px) {
-  #tools .l {
+/* Full screen: the bar fades out when the pointer rests. */
+#app:fullscreen {
+  background: #000;
+}
+
+#app:fullscreen.idle #controls {
+  opacity: 0;
+}
+
+#app:fullscreen.idle {
+  cursor: none;
+}
+
+#controls {
+  transition: opacity 0.25s ease;
+}
+
+/* Sound only: no picture, a tall waveform instead. */
+#app.audio #stage {
+  flex: 0 0 auto;
+  height: 0;
+}
+
+#app.audio #seek {
+  height: 96px;
+}
+
+#app.audio #controls {
+  height: 120px;
+}
+
+/* Narrow places (the side panel): fewer words, smaller gaps. */
+@media (max-width: 420px) {
+  #controls {
+    padding: 0 4px;
+    gap: 0;
+  }
+
+  #time {
     display: none;
   }
 
-  #tools button {
-    min-width: 2.4em;
-    font-size: 15px;
-    padding: 2px 8px;
-  }
-
-  #info {
-    padding: 4px 8px 0;
-    text-align: center;
-    font-size: 11px;
-  }
-
-  #status {
-    padding: 6px 8px;
-    text-align: center;
-    font-size: 12px;
-  }
-
-  video {
-    max-height: calc(100vh - 150px);
+  #menu {
+    left: 4px;
+    right: 4px;
+    min-width: 0;
   }
 }

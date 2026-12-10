@@ -129,19 +129,50 @@ ${playerBody(name)}
 }
 
 /** The player's markup, shared by the page and the side panel. */
+/** Line icons, 16 px, drawn in the text colour. */
+const ICON = {
+  play: '<svg viewBox="0 0 16 16"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 16 16"><path d="M4 2.5h2.6v11H4zm5.4 0H12v11H9.4z" fill="currentColor"/></svg>',
+  sound: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" fill="currentColor"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9" stroke-linecap="round"/></svg>',
+  muted: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" fill="currentColor"/><path d="M11 6l3.5 4m0-4L11 10" stroke-linecap="round"/></svg>',
+  pip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="3" width="13" height="10" rx="1.5"/><rect x="8" y="8" width="5" height="3.5" rx=".6" fill="currentColor" stroke="none"/></svg>',
+  full: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>',
+  more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>',
+}
+
+/**
+ * The player: the film fills the space, one control bar below it (the waveform is the timeline),
+ * the rarer tools in a menu, and short notes that fade over the film.
+ */
 export function playerBody(name: string): string {
-  return `<div id="stage"><video id="player" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
-<div id="tools" hidden>
-  <button id="pip" type="button" title="Picture in picture: float the film over other windows (P)"><span class="i">⧉</span><span class="l"> Picture in picture</span></button>
-  <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)"><span class="i">▣</span><span class="l"> Save frame</span></button>
-  <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden><span class="i">▯</span><span class="l"> Safe areas: off</span></button>
-  <button id="keys" type="button" title="Keyboard shortcuts (?)"><span class="i">⌨</span><span class="l"> Keys</span></button>
-  <button id="web" type="button" title="The original file in your own browser: full quality, hardware decoding (W)" hidden><span class="i">↗</span><span class="l"> Original in browser</span></button>
+  return `<main id="app">
+<div id="stage">
+  <video id="player" autoplay preload="auto" playsinline></video>
+  <canvas id="zones" hidden></canvas>
+  <button id="bigplay" type="button" aria-label="Play" hidden>${ICON.play}</button>
+  <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<canvas id="wave" hidden title="Click or drag to seek"></canvas>
-<div id="info" hidden></div>
-<div id="status">${escapeHtml(name)}</div>
-<div id="help" hidden></div>`
+<div id="controls">
+  <button id="play" class="icon" type="button" title="Play (Space)" data-play="${escapeHtml(ICON.play)}" data-pause="${escapeHtml(ICON.pause)}">${ICON.play}</button>
+  <span id="time">0:00</span>
+  <div id="seek" title="Click or drag to seek"><canvas id="wave"></canvas></div>
+  <button id="speed" class="text" type="button" title="Speed: click for faster, [ and ] step">1×</button>
+  <button id="mute" class="icon" type="button" title="Mute (M) · volume ↑ ↓" data-on="${escapeHtml(ICON.sound)}" data-off="${escapeHtml(ICON.muted)}">${ICON.sound}</button>
+  <button id="pip" class="icon" type="button" title="Picture in picture: float the film over other windows (P)">${ICON.pip}</button>
+  <button id="full" class="icon" type="button" title="Full screen (F)">${ICON.full}</button>
+  <button id="more" class="icon" type="button" title="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
+</div>
+<div id="menu" role="menu" hidden>
+  <button type="button" role="menuitem" data-act="frame">Save this frame as PNG<kbd>S</kbd></button>
+  <button type="button" role="menuitem" data-act="safe" hidden><span>Phone safe areas: <span id="safeState">off</span></span><kbd>G</kbd></button>
+  <button type="button" role="menuitem" data-act="loop">Repeat a part: mark A, then B<kbd>A B</kbd></button>
+  <button type="button" role="menuitem" data-act="web" hidden>Original in browser, full quality<kbd>W</kbd></button>
+  <button type="button" role="menuitem" data-act="keys">Keyboard shortcuts<kbd>?</kbd></button>
+  <div id="info" hidden></div>
+</div>
+<div id="help" hidden></div>
+<noscript>${escapeHtml(name)}</noscript>
+</main>`
 }
 
 const MAX_SESSIONS = 200

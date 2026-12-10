@@ -130,9 +130,10 @@ function page(player: string | undefined): string {
 Drag this view to the right-hand side bar to keep it beside your editor.</p>
 </section>
 <style nonce="${nonce}">
-  body { justify-content: flex-start !important; height: auto !important; min-height: 100%; padding-bottom: 12px; margin: 0;
+  body { height: auto; min-height: 100%; overflow: auto; padding-bottom: 12px; margin: 0; background: var(--vscode-sideBar-background);
          font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
-  video { max-height: 60vh !important; }
+  #app { height: auto; }
+  #stage { flex: none; height: min(52vh, 480px); background: #000; }
   #empty { padding: 32px 16px; text-align: center; color: var(--vscode-descriptionForeground); line-height: 1.5; }
   #panel { width: 100%; align-self: stretch; text-align: left; margin-top: 8px; }
   #bar { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }

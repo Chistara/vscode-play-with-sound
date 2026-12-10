@@ -1,14 +1,29 @@
 // @ts-check
-// The player page, opened in the user's own browser by the Play with Sound extension. The browser
-// decodes the original file itself (H.264, AAC, HEVC in hardware), so nothing is converted. The
-// extension's loopback server answers the routes this page uses: media, info, peaks, frame, position.
+// The player page of the Play with Sound extension: in a VS Code editor tab or side panel, or in the
+// user's own browser. The extension's loopback server answers the routes this page uses: info,
+// peaks, copy, frame, position, pip, browser, report.
 ;(function () {
-  const video = /** @type {HTMLVideoElement} */ (document.getElementById('player'))
-  const status = /** @type {HTMLElement} */ (document.getElementById('status'))
+  const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id))
+  const app = $('app')
+  const video = /** @type {HTMLVideoElement} */ ($('player'))
   const name = document.body.dataset.name || ''
-  const say = (/** @type {string} */ text) => {
-    status.textContent = text
+  if (!document.title) document.title = name
+
+  // Notes fade over the film after a few seconds; errors stay until the next note.
+  const toast = $('toast')
+  let toastTimer = 0
+  function say(/** @type {string} */ text, ms = 2600) {
+    clearTimeout(toastTimer)
+    toast.textContent = text
+    toast.classList.remove('error')
+    toast.classList.add('show')
+    if (ms > 0) toastTimer = window.setTimeout(() => toast.classList.remove('show'), ms)
   }
+  function sayError(/** @type {string} */ text) {
+    say(text, 0)
+    toast.classList.add('error')
+  }
+
   // Served by the loopback server (a browser), or inside a VS Code webview that loads the media as
   // its own resources and reaches the server's routes at an absolute address.
   const API = document.body.dataset.api || ''
@@ -16,20 +31,26 @@
   /** @type {Record<string, string | undefined>} */
   const COPY = { mp4: document.body.dataset.copyMp4, webm: document.body.dataset.copyWebm }
   const webview = Boolean(COPY.mp4 || COPY.webm)
+  const inside = document.body.dataset.inside === '1' || new URLSearchParams(location.search).get('in') === 'vscode'
   const api = (/** @type {string} */ route, /** @type {RequestInit} */ init = {}) => fetch(API + route, init)
   const post = (/** @type {string} */ route) => api(route, { method: 'POST' })
   /** Tells the extension's log what the player did (the user's VS Code is not visible to it). */
   const tell = (/** @type {string} */ m) => {
     post(`report?m=${encodeURIComponent(m)}`).catch(() => {})
   }
-  tell(`loaded in ${document.body.dataset.inside === '1' ? 'VS Code' : 'a browser'} · version ${document.body.dataset.version || '?'} · ${navigator.userAgent.replace(/^.*?\) /, '')}`)
+  tell(`loaded in ${inside ? 'VS Code' : 'a browser'} · version ${document.body.dataset.version || '?'} · ${navigator.userAgent.replace(/^.*?\) /, '')}`)
   for (const ev of ['loadedmetadata', 'canplay', 'playing', 'waiting', 'stalled', 'ended']) {
     video.addEventListener(ev, () => tell(`${ev} at ${video.currentTime.toFixed(1)} s · src ${video.currentSrc.split('/').pop()} · ready ${video.readyState} · net ${video.networkState}`))
   }
 
   let resumeAt = 0
-  let note = ''
-  const clock = (/** @type {number} */ t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+  const clock = (/** @type {number} */ t) => {
+    t = Math.max(0, Math.floor(t || 0))
+    const h = Math.floor(t / 3600)
+    const m = Math.floor((t % 3600) / 60)
+    const s = String(t % 60).padStart(2, '0')
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+  }
 
   video.addEventListener('error', () => {
     const code = video.error ? video.error.code : 0
@@ -37,23 +58,12 @@
     tell(`error ${code} (${video.error ? video.error.message : ''}) on ${video.currentSrc.split('/').pop()}`)
     // The original did not decode after all: fall back to the copy.
     if (!usingCopy && (code === 3 || code === 4)) return void useCopy()
-    say(inside
-      ? `${name}: VS Code could not play this (code ${code}). Press ↗ (W) to watch the original in your browser.`
+    sayError(inside
+      ? `VS Code could not play this (code ${code}). Press W to watch the original in your browser.`
       : code === 4
-      ? `${name}: this browser cannot decode this file (code 4). Try Safari or Chrome; .avi and some .mkv files play in neither.`
-      : `${name}: the file could not be loaded (code ${code}). Is VS Code still open?`)
+      ? 'This browser cannot decode this file. Try Safari or Chrome; .avi and some .mkv files play in neither.'
+      : `The file could not be loaded (code ${code}). Is VS Code still open?`)
   })
-  video.addEventListener('playing', () => {
-    const what = usingCopy ? 'playing a copy VS Code can decode (↗ for the original)' : 'playing the original'
-    say(`${name} · ${what}${note}${loopNote()}`)
-    note = ''
-  })
-  video.addEventListener('pause', () => {
-    if (!video.ended) say(`${name} · paused at ${clock(video.currentTime)}${loopNote()}`)
-  })
-
-  // Inside VS Code (the page in an editor tab) or in the user's own browser.
-  const inside = document.body.dataset.inside === '1' || new URLSearchParams(location.search).get('in') === 'vscode'
 
   // Can this player decode the original? Browsers can (H.264, AAC, HEVC); some VS Code builds
   // decode only VP8 and Vorbis. Codec names are ffprobe's.
@@ -130,7 +140,7 @@
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
       if (d.ready) return
-      say(`${name} · making a copy VS Code can play… ${Math.round(d.progress * 100)}%`)
+      say(`Making a copy VS Code can play… ${Math.round(d.progress * 100)}%`, 0)
       wait = 1
     }
   }
@@ -160,7 +170,7 @@
         if (await tryPlay(src, `${kind} copy`)) return
         if (await tryBlob(src, `${kind} copy in memory`)) return
       }
-      say(`${name}: VS Code could not play this file in any form. Press ↗ (W) to watch the original in your browser.`)
+      sayError('VS Code could not play this file in any form. Press W to watch the original in your browser.')
     } finally {
       trying = false
     }
@@ -177,7 +187,7 @@
       pendingResume = resumeAt
       resumeAt = 0
       for (;;) {
-        say(`${name} · converting for this player, ${Math.round(first.progress * 100)}% · playing as it converts`)
+        say(`Converting for this player, ${Math.round(first.progress * 100)}% · playing as it converts`, 0)
         const d = await (await api('copy-status')).json()
         first.progress = d.progress
         if (d.ready) break
@@ -189,18 +199,19 @@
       video.addEventListener('loadedmetadata', () => {
         video.currentTime = pendingResume > t && t < 1 ? pendingResume : t
         if (playing) video.play().catch(() => {})
-        say(`${name} · converted · seek anywhere`)
+        say('Converted · seek anywhere')
       }, { once: true })
     } catch (e) {
-      say(`${name}: could not make a copy this player can decode (${e}). Use ↗ Original in browser.`)
+      sayError(`Could not make a copy this player can decode (${e}).`)
     }
   }
 
+
   // What the file is, where it was left, and which source to play.
+  const info = $('info')
   api('info')
     .then((r) => r.json())
     .then((/** @type {{ info: string, resumeAt: number, videoCodec: string | null, audioCodec: string | null }} */ d) => {
-      const info = /** @type {HTMLElement} */ (document.getElementById('info'))
       info.textContent = d.info
       info.hidden = !d.info
       resumeAt = d.resumeAt || 0
@@ -213,23 +224,32 @@
     .catch(() => {
       video.src = MEDIA
     })
-  function resume() {
-    if (resumeAt > 0 && resumeAt < video.duration) {
+  video.addEventListener('loadedmetadata', () => {
+    if (resumeAt > 0 && resumeAt < video.duration - 1) {
       video.currentTime = resumeAt
-      note = ` · resumed at ${clock(resumeAt)} (Home: from the start)`
-      say(`${name}${note}`)
+      say(`Resumed at ${clock(resumeAt)} · Home starts over`)
     }
     resumeAt = 0
-  }
-  video.addEventListener('loadedmetadata', resume)
-  // Browsers start a fresh tab muted or paused; say how to start it rather than sit silently.
+    // A sound file has no picture to float, save or measure.
+    const audio = !video.videoWidth
+    app.classList.toggle('audio', audio)
+    pipButton.hidden = audio || !document.pictureInPictureEnabled
+    fullButton.hidden = audio
+    menuItem('frame').hidden = audio
+    menuItem('safe').hidden = !isVertical()
+    menuItem('web').hidden = !inside
+    drawControls()
+  })
+  // VS Code and browsers refuse to start sound on their own: offer the one click it needs.
+  const bigPlay = $('bigplay')
   video.addEventListener('canplay', () => {
     const handed = document.body.dataset.note
-    if (handed) say(handed)
-    else if (video.paused && !video.ended) {
-      say(`${name}${note} · press Space or ▶ to play`)
-    }
+    if (handed) say(handed, 8000)
+    bigPlay.hidden = !video.paused || app.classList.contains('audio')
   }, { once: true })
+  video.addEventListener('play', () => {
+    bigPlay.hidden = true
+  })
 
   // Report the position every few seconds, on pause, at the end and when the tab closes.
   let lastSent = 0
@@ -237,7 +257,7 @@
     if (!video.duration || Math.abs(video.currentTime - lastSent) < 1) return
     lastSent = video.currentTime
     const route = `position?t=${video.currentTime.toFixed(1)}&d=${video.duration.toFixed(1)}`
-    if (beacon && navigator.sendBeacon) navigator.sendBeacon(route)
+    if (beacon && navigator.sendBeacon) navigator.sendBeacon(API + route)
     else post(route).catch(() => {})
   }
   video.addEventListener('timeupdate', () => {
@@ -247,15 +267,65 @@
   video.addEventListener('ended', () => report())
   window.addEventListener('pagehide', () => report(true))
 
-  // Picture in picture: the film floats over every window, the browser's own.
-  const tools = /** @type {HTMLElement} */ (document.getElementById('tools'))
-  const pipButton = /** @type {HTMLButtonElement} */ (document.getElementById('pip'))
+  // The control bar.
+  const playButton = /** @type {HTMLButtonElement} */ ($('play'))
+  const muteButton = /** @type {HTMLButtonElement} */ ($('mute'))
+  const speedButton = /** @type {HTMLButtonElement} */ ($('speed'))
+  const pipButton = /** @type {HTMLButtonElement} */ ($('pip'))
+  const fullButton = /** @type {HTMLButtonElement} */ ($('full'))
+  const time = $('time')
+  const togglePlay = () => (video.paused || video.ended ? video.play().catch(() => {}) : video.pause())
+  playButton.addEventListener('click', togglePlay)
+  bigPlay.addEventListener('click', togglePlay)
+  video.addEventListener('click', togglePlay)
+  video.addEventListener('dblclick', () => toggleFull())
+  function drawControls() {
+    const playing = !video.paused && !video.ended
+    playButton.innerHTML = (playing ? playButton.dataset.pause : playButton.dataset.play) || ''
+    playButton.title = playing ? 'Pause (Space)' : 'Play (Space)'
+    const quiet = video.muted || video.volume === 0
+    muteButton.innerHTML = (quiet ? muteButton.dataset.off : muteButton.dataset.on) || ''
+    muteButton.title = `${quiet ? 'Unmute' : 'Mute'} (M) · volume ${Math.round(video.volume * 100)} % (↑ ↓)`
+    speedButton.textContent = `${video.playbackRate}×`
+    time.textContent = video.duration ? `${clock(video.currentTime)} / ${clock(video.duration)}` : clock(video.currentTime)
+  }
+  for (const ev of ['play', 'pause', 'ended', 'volumechange', 'ratechange', 'durationchange']) video.addEventListener(ev, drawControls)
+  video.addEventListener('timeupdate', () => {
+    time.textContent = video.duration ? `${clock(video.currentTime)} / ${clock(video.duration)}` : clock(video.currentTime)
+  })
+  muteButton.addEventListener('click', () => {
+    video.muted = !video.muted
+  })
+  muteButton.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    video.muted = false
+    video.volume = Math.min(1, Math.max(0, video.volume - Math.sign(e.deltaY) * 0.05))
+  }, { passive: false })
+
+  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
+  const setSpeed = (/** @type {number} */ step) => {
+    const i = SPEEDS.indexOf(video.playbackRate)
+    video.playbackRate = SPEEDS[Math.min(Math.max(0, (i < 0 ? 3 : i) + step), SPEEDS.length - 1)]
+    say(`Speed ${video.playbackRate}×`, 1200)
+  }
+  // A click steps through the useful speeds, faster first; a right-click goes slower.
+  const CLICK_SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75]
+  speedButton.addEventListener('click', () => {
+    const i = CLICK_SPEEDS.indexOf(video.playbackRate)
+    video.playbackRate = CLICK_SPEEDS[(i + 1) % CLICK_SPEEDS.length]
+  })
+  speedButton.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    setSpeed(-1)
+  })
+
+  // Picture in picture: the film floats over every window.
   async function pictureInPicture() {
     try {
       if (document.pictureInPictureElement) return await document.exitPictureInPicture()
       await video.requestPictureInPicture()
     } catch (e) {
-      say(`${name}: picture in picture is not available here (${e})`)
+      say(`Picture in picture is not available here (${e instanceof Error ? e.message : e})`)
     }
   }
   pipButton.addEventListener('click', () => void pictureInPicture())
@@ -270,37 +340,69 @@
     pipState(false)
   })
 
-  // Inside VS Code: one button sends the original to the user's own browser, at this moment.
-  const webButton = /** @type {HTMLButtonElement} */ (document.getElementById('web'))
-  webButton.hidden = !inside
+  // Full screen: the page, so the bar stays; it fades when the pointer rests.
+  function toggleFull() {
+    const go = document.fullscreenElement ? document.exitFullscreen() : app.requestFullscreen()
+    go.catch(() => say('Full screen is not allowed here; try picture in picture (P)'))
+  }
+  fullButton.addEventListener('click', toggleFull)
+  let idleTimer = 0
+  document.addEventListener('pointermove', () => {
+    app.classList.remove('idle')
+    clearTimeout(idleTimer)
+    if (document.fullscreenElement) idleTimer = window.setTimeout(() => app.classList.add('idle'), 2200)
+  })
+
+  // The menu of rarer tools.
+  const moreButton = /** @type {HTMLButtonElement} */ ($('more'))
+  const menu = $('menu')
+  const menuItem = (/** @type {string} */ act) => /** @type {HTMLButtonElement} */ (menu.querySelector(`[data-act="${act}"]`))
+  const setMenu = (/** @type {boolean} */ open) => {
+    menu.hidden = !open
+    moreButton.setAttribute('aria-expanded', String(open))
+    if (open) help.hidden = true
+  }
+  moreButton.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setMenu(menu.hidden)
+  })
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !menu.contains(/** @type {Node} */ (e.target))) setMenu(false)
+  })
+  menu.addEventListener('click', (e) => {
+    const item = /** @type {HTMLElement} */ (e.target).closest('[data-act]')
+    if (!item) return
+    const act = /** @type {HTMLElement} */ (item).dataset.act
+    if (act !== 'safe') setMenu(false)
+    if (act === 'frame') void saveFrame()
+    if (act === 'safe') cycleZones()
+    if (act === 'loop') markLoop(loopA === null || looping() ? 'a' : 'b')
+    if (act === 'web') toBrowser()
+    if (act === 'keys') toggleHelp()
+  })
+
+  // Inside VS Code: the original in the user's own browser, at this moment.
   const toBrowser = () => {
+    if (!inside) return
     video.pause()
     post(`browser?t=${(video.currentTime || 0).toFixed(1)}`).catch(() => {})
-    say(`${name} · opened the original in your browser`)
+    say('Opened the original in your browser')
   }
-  webButton.addEventListener('click', toBrowser)
 
   // Save the exact frame at full resolution, taken from the original file next to it.
-  const frameButton = /** @type {HTMLButtonElement} */ (document.getElementById('frame'))
   async function saveFrame() {
     if (!video.videoWidth) return
     video.pause()
-    say(`${name}: saving the frame at ${clock(video.currentTime)}…`)
+    say(`Saving the frame at ${clock(video.currentTime)}…`, 0)
     try {
       const r = await post(`frame?t=${video.currentTime.toFixed(3)}`)
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
-      say(`${name}: saved ${d.saved.split(/[\\/]/).pop()} next to the file`)
+      say(`Saved ${d.saved.split(/[\\/]/).pop()} next to the file`, 4000)
     } catch (e) {
-      say(`${name}: could not save the frame (${e})`)
+      sayError(`Could not save the frame (${e})`)
     }
   }
-  frameButton.addEventListener('click', () => void saveFrame())
-  video.addEventListener('loadedmetadata', () => {
-    tools.hidden = false
-    // An audio file has no picture to float or save.
-    if (!video.videoWidth) pipButton.hidden = frameButton.hidden = true
-  })
 
   // Phone safe areas over a vertical (9:16) film: what the app's own interface covers, and where
   // text stays readable. On a 1080 × 1920 frame. Story is measured from iPhone 16 Pro screenshots of
@@ -326,18 +428,14 @@
       ],
     },
   ]
-  const zonesCanvas = /** @type {HTMLCanvasElement} */ (document.getElementById('zones'))
-  const safeButton = /** @type {HTMLButtonElement} */ (document.getElementById('safe'))
+  const zonesCanvas = /** @type {HTMLCanvasElement} */ ($('zones'))
   let zoneIndex = -1
   const isVertical = () => video.videoWidth > 0 && Math.abs(video.videoWidth / video.videoHeight - 9 / 16) < 0.02
 
   function drawZones() {
     const zone = ZONES[zoneIndex]
     zonesCanvas.hidden = !zone
-    const label = `Safe areas: ${zone ? zone.id + (zone.estimated ? ' (estimated)' : '') : 'off'}`
-    const span = safeButton.querySelector('.l')
-    if (span) span.textContent = ` ${label}`
-    safeButton.title = `Phone safe areas for vertical films (G) · now: ${label}`
+    $('safeState').textContent = zone ? zone.id + (zone.estimated ? ' (estimated)' : '') : 'off'
     if (!zone) return
     const ratio = window.devicePixelRatio || 1
     const w = video.clientWidth
@@ -354,8 +452,6 @@
       g.fillStyle = 'rgba(220, 40, 60, 0.30)'
       g.fillRect(c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0)
       g.fillStyle = 'rgba(255, 255, 255, 0.9)'
-      // Each cover's label in its top-left corner; the top band's label goes to the top so the
-      // text-area label can sit at its foot.
       g.fillText(c.label, c.x0 + 16, c.y0 + 14, c.x1 - c.x0 - 32)
     }
     const t = zone.text
@@ -364,7 +460,6 @@
     g.strokeStyle = 'rgba(80, 230, 140, 0.95)'
     g.strokeRect(t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0)
     g.setLineDash([])
-    // The label sits just above the box, over the covered band, never over the film's own content.
     g.fillStyle = 'rgba(80, 230, 140, 0.95)'
     g.textBaseline = 'bottom'
     g.fillText(`text area · ${zone.id}${zone.estimated ? ' · estimated' : ''}`, t.x0 + 4, t.y0 - 10, t.x1 - t.x0 - 8)
@@ -373,65 +468,90 @@
     if (!isVertical()) return
     zoneIndex = zoneIndex + 1 >= ZONES.length ? -1 : zoneIndex + 1
     drawZones()
+    say(`Safe areas: ${$('safeState').textContent}`, 1500)
   }
-  safeButton.addEventListener('click', cycleZones)
-  video.addEventListener('loadedmetadata', () => {
-    safeButton.hidden = !isVertical()
-  })
   new ResizeObserver(() => zoneIndex >= 0 && drawZones()).observe(video)
 
-  // The waveform under the player: the sound's outline, the played part filled, click or drag to seek.
-  const wave = /** @type {HTMLCanvasElement} */ (document.getElementById('wave'))
+  // The timeline is the waveform: the sound's outline, the played part in the accent colour.
+  // Without sound (or before the waveform arrives) it is a plain track.
+  const seekBox = $('seek')
+  const wave = /** @type {HTMLCanvasElement} */ ($('wave'))
   /** @type {number[]} */
   let peaks = []
+  let hoverX = -1
   function drawWave() {
-    if (!peaks.length) return
     const ratio = window.devicePixelRatio || 1
-    const w = Math.max(200, Math.min(video.clientWidth || 640, document.body.clientWidth - 16))
-    const h = 48
-    wave.style.width = `${w}px`
-    wave.style.height = `${h}px`
+    const w = seekBox.clientWidth
+    const h = seekBox.clientHeight
+    if (!w || !h) return
     wave.width = Math.round(w * ratio)
     wave.height = Math.round(h * ratio)
     const g = /** @type {CanvasRenderingContext2D} */ (wave.getContext('2d'))
     g.scale(ratio, ratio)
-    const style = getComputedStyle(document.body)
-    const played = style.getPropertyValue('--vscode-progressBar-background').trim() || '#3794ff'
-    const rest = style.getPropertyValue('--vscode-descriptionForeground').trim() || '#888'
-    const progress = video.duration ? video.currentTime / video.duration : 0
-    const bar = w / peaks.length
-    if (loopA !== null && video.duration) {
-      const x0 = (loopA / video.duration) * w
-      const x1 = ((loopB ?? loopA) / video.duration) * w
+    const style = getComputedStyle(document.documentElement)
+    const played = style.getPropertyValue('--accent').trim() || '#4aa3ff'
+    const rest = style.getPropertyValue('--muted').trim() || '#888'
+    const d = video.duration || 0
+    const progress = d ? video.currentTime / d : 0
+    if (loopA !== null && d) {
+      const x0 = (loopA / d) * w
+      const x1 = ((loopB ?? loopA) / d) * w
       g.fillStyle = played
-      g.globalAlpha = 0.18
+      g.globalAlpha = 0.16
       g.fillRect(x0, 0, Math.max(2, x1 - x0), h)
       g.globalAlpha = 0.9
       g.fillRect(x0 - 0.5, 0, 1, h)
       if (loopB !== null) g.fillRect(x1 - 0.5, 0, 1, h)
     }
-    for (let i = 0; i < peaks.length; i++) {
-      const x = i * bar
-      const amp = Math.max(1, peaks[i] * (h - 4))
-      g.fillStyle = i / peaks.length <= progress ? played : rest
-      g.globalAlpha = i / peaks.length <= progress ? 1 : 0.55
-      g.fillRect(x, (h - amp) / 2, Math.max(1, bar - 0.3), amp)
+    if (peaks.length) {
+      // One bar per 3 px, each the loudest of the peaks it covers.
+      const bars = Math.max(20, Math.floor(w / 3))
+      for (let i = 0; i < bars; i++) {
+        const from = Math.floor((i / bars) * peaks.length)
+        const to = Math.max(from + 1, Math.floor(((i + 1) / bars) * peaks.length))
+        let p = 0
+        for (let k = from; k < to; k++) p = Math.max(p, peaks[k])
+        const amp = Math.max(2, p * (h - 6))
+        const done = (i + 0.5) / bars <= progress
+        g.fillStyle = done ? played : rest
+        g.globalAlpha = done ? 1 : 0.45
+        g.fillRect(i * 3, (h - amp) / 2, 2, amp)
+      }
+    } else {
+      g.fillStyle = rest
+      g.globalAlpha = 0.35
+      g.fillRect(0, h / 2 - 2, w, 4)
+      g.globalAlpha = 1
+      g.fillStyle = played
+      g.fillRect(0, h / 2 - 2, progress * w, 4)
     }
     g.globalAlpha = 1
+    if (hoverX >= 0) {
+      g.fillStyle = rest
+      g.globalAlpha = 0.6
+      g.fillRect(hoverX - 0.5, 0, 1, h)
+      g.globalAlpha = 1
+    }
     g.fillStyle = played
-    g.fillRect(progress * w - 1, 0, 2, h)
+    g.fillRect(Math.round(progress * w) - 1, 2, 2, h - 4)
   }
-  const seekFromWave = (/** @type {PointerEvent} */ e) => {
-    if (!video.duration) return
-    const r = wave.getBoundingClientRect()
-    video.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * video.duration
+  const fraction = (/** @type {PointerEvent} */ e) => {
+    const r = seekBox.getBoundingClientRect()
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
   }
-  wave.addEventListener('pointerdown', (e) => {
-    wave.setPointerCapture(e.pointerId)
-    seekFromWave(e)
+  seekBox.addEventListener('pointerdown', (e) => {
+    seekBox.setPointerCapture(e.pointerId)
+    if (video.duration) video.currentTime = fraction(e) * video.duration
   })
-  wave.addEventListener('pointermove', (e) => {
-    if (wave.hasPointerCapture(e.pointerId)) seekFromWave(e)
+  seekBox.addEventListener('pointermove', (e) => {
+    hoverX = fraction(e) * seekBox.clientWidth
+    seekBox.title = video.duration ? clock(fraction(e) * video.duration) : ''
+    if (seekBox.hasPointerCapture(e.pointerId) && video.duration) video.currentTime = fraction(e) * video.duration
+    redrawWave()
+  })
+  seekBox.addEventListener('pointerleave', () => {
+    hoverX = -1
+    redrawWave()
   })
   let waveFrame = 0
   const redrawWave = () => {
@@ -441,9 +561,14 @@
       drawWave()
     })
   }
-  video.addEventListener('timeupdate', redrawWave)
-  video.addEventListener('seeked', redrawWave)
-  new ResizeObserver(redrawWave).observe(document.body)
+  // Smooth while playing: redraw every frame, not only on the four timeupdates a second.
+  const tick = () => {
+    drawWave()
+    if (!video.paused) requestAnimationFrame(tick)
+  }
+  video.addEventListener('play', () => requestAnimationFrame(tick))
+  for (const ev of ['timeupdate', 'seeked', 'durationchange', 'loadedmetadata']) video.addEventListener(ev, redrawWave)
+  new ResizeObserver(redrawWave).observe(seekBox)
 
   // A–B loop: A marks the start, B the end, and that part repeats until Esc. For reviewing one line of a film.
   /** @type {number | null} */
@@ -455,29 +580,27 @@
     return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`
   }
   const looping = () => loopA !== null && loopB !== null
-  function loopNote() {
-    return looping() ? ` · repeating ${clockTenths(/** @type {number} */ (loopA))}–${clockTenths(/** @type {number} */ (loopB))} · Esc stops` : ''
-  }
   function markLoop(/** @type {'a' | 'b'} */ which) {
+    if (which === 'a' && looping()) loopB = null
     if (which === 'a') loopA = video.currentTime
     else loopB = video.currentTime
     if (loopA !== null && loopB !== null && loopB < loopA) [loopA, loopB] = [loopB, loopA]
     if (loopA !== null && loopB !== null && loopB - loopA < 0.2) loopB = null
     if (looping()) {
-      say(`${name}${loopNote()}`)
+      say(`Repeating ${clockTenths(/** @type {number} */ (loopA))}–${clockTenths(/** @type {number} */ (loopB))} · Esc stops`, 4000)
       video.currentTime = /** @type {number} */ (loopA)
       video.play().catch(() => {})
     } else {
-      const missing = loopA === null ? 'A for the start' : 'B for the end'
-      say(`${name} · loop point at ${clockTenths(/** @type {number} */ (loopA ?? loopB))} · press ${missing}`)
+      say(`Start marked at ${clockTenths(/** @type {number} */ (loopA ?? loopB))} · now press B at the end`, 4000)
     }
     redrawWave()
   }
   function clearLoop() {
-    if (loopA === null && loopB === null) return
+    if (loopA === null && loopB === null) return false
     loopA = loopB = null
-    say(`${name} · A–B loop off`)
+    say('Repeat off', 1500)
     redrawWave()
+    return true
   }
   // timeupdate fires only about four times a second, so the loop end is watched every frame while playing.
   let watching = false
@@ -502,14 +625,8 @@
 
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
   const FRAME = 1 / 30
-  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
   const seek = (/** @type {number} */ t) => {
     video.currentTime = Math.min(Math.max(0, t), video.duration || t)
-  }
-  const setSpeed = (/** @type {number} */ step) => {
-    const i = SPEEDS.indexOf(video.playbackRate)
-    video.playbackRate = SPEEDS[Math.min(Math.max(0, (i < 0 ? 3 : i) + step), SPEEDS.length - 1)]
-    say(`${name} · speed ${video.playbackRate}×`)
   }
   const KEYS = [
     ['Space / K', 'play, pause'],
@@ -530,7 +647,7 @@
     ['W', 'the original in your browser (inside VS Code)'],
     ['?', 'these keys'],
   ]
-  const help = /** @type {HTMLElement} */ (document.getElementById('help'))
+  const help = $('help')
   help.append(...KEYS.map(([k, what]) => {
     const row = document.createElement('div')
     const kbd = document.createElement('kbd')
@@ -541,13 +658,16 @@
   const toggleHelp = () => {
     help.hidden = !help.hidden
   }
-  const keysButton = /** @type {HTMLButtonElement} */ (document.getElementById('keys'))
-  keysButton.addEventListener('click', toggleHelp)
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    const volume = (/** @type {number} */ step) => {
+      video.muted = false
+      video.volume = Math.min(1, Math.max(0, video.volume + step))
+      say(`Volume ${Math.round(video.volume * 100)} %`, 900)
+    }
     const actions = /** @type {Record<string, () => void>} */ ({
-      ' ': () => (video.paused ? video.play().catch(() => {}) : video.pause()),
-      k: () => (video.paused ? video.play().catch(() => {}) : video.pause()),
+      ' ': togglePlay,
+      k: togglePlay,
       ArrowLeft: () => seek(video.currentTime - 5),
       ArrowRight: () => seek(video.currentTime + 5),
       j: () => seek(video.currentTime - 10),
@@ -556,22 +676,26 @@
       '.': () => { video.pause(); seek(video.currentTime + FRAME) },
       Home: () => seek(0),
       End: () => seek(video.duration),
-      ArrowUp: () => { video.volume = Math.min(1, video.volume + 0.1) },
-      ArrowDown: () => { video.volume = Math.max(0, video.volume - 0.1) },
+      ArrowUp: () => volume(0.1),
+      ArrowDown: () => volume(-0.1),
       m: () => { video.muted = !video.muted },
       '[': () => setSpeed(-1),
       ']': () => setSpeed(1),
       '\\': () => { video.playbackRate = 1; setSpeed(0) },
       a: () => markLoop('a'),
       b: () => markLoop('b'),
-      Escape: () => (help.hidden ? clearLoop() : toggleHelp()),
-      r: () => { video.loop = !video.loop; say(`${name} · loop ${video.loop ? 'on' : 'off'}`) },
+      Escape: () => {
+        if (!menu.hidden) return setMenu(false)
+        if (!help.hidden) return toggleHelp()
+        clearLoop()
+      },
+      r: () => { video.loop = !video.loop; say(`Loop ${video.loop ? 'on' : 'off'}`, 1500) },
       p: () => void pictureInPicture(),
       s: () => void saveFrame(),
       g: cycleZones,
-      w: () => inside && toBrowser(),
+      w: toBrowser,
       '?': toggleHelp,
-      f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
+      f: toggleFull,
     })
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1
     const act = actions[e.key] ?? (digit >= 0 ? () => seek((video.duration || 0) * digit / 10) : undefined)
@@ -586,8 +710,8 @@
     .then((/** @type {{ peaks: number[] }} */ d) => {
       if (!Array.isArray(d.peaks) || !d.peaks.length) return
       peaks = d.peaks
-      wave.hidden = false
       drawWave()
     })
     .catch(() => {})
+  drawControls()
 })()
