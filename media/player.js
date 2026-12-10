@@ -46,6 +46,22 @@
     log(`diagnose: ${can} | ${fetched.join(' | ')} | ${navigator.userAgent}`)
   }
 
+  // Tell the extension what this client decodes: VS Code builds differ (some lack VP9 and Opus).
+  const can = (/** @type {string} */ t) => video.canPlayType(t) !== ''
+  vscode.postMessage({
+    type: 'caps',
+    caps: {
+      vp9: can('video/webm; codecs="vp9"'),
+      vp8: can('video/webm; codecs="vp8"'),
+      av1: can('video/webm; codecs="av01.0.05M.08"'),
+      opus: can('audio/webm; codecs="opus"'),
+      vorbis: can('audio/webm; codecs="vorbis"'),
+      mp3: can('audio/mpeg'),
+      flac: can('audio/flac'),
+      wav: can('audio/wav'),
+    },
+  })
+
   function next() {
     index += 1
     if (index < sources.length) {
@@ -79,6 +95,7 @@
       }
     }
     say(`${name}: could not be played here. Details: Output → Play with Sound.`)
+    vscode.postMessage({ type: 'undecodable' })
   }
 
   video.addEventListener('error', () => {
@@ -86,6 +103,7 @@
     log(`player error code ${code} on ${triedBlob ? 'in-memory copy' : `source #${index}`}`)
     if (triedBlob) {
       say(`${name}: this client cannot decode the file (code ${code}). Details: Output → Play with Sound.`)
+      vscode.postMessage({ type: 'undecodable' })
       return
     }
     next()
@@ -407,6 +425,8 @@
     if (m.type === 'progress') status.textContent = `${name}: making a copy with sound… ${m.pct}%`
     if (m.type === 'ready') {
       sources = m.sources
+      index = -1
+      triedBlob = false
       resumeAt = typeof m.resumeAt === 'number' ? m.resumeAt : 0
       next()
     }

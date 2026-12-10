@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
-import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache, saveFrame, waveform } from './core'
+import { BASELINE_CAPS, type Caps, DEFAULT_CACHE_DIR, type Target, chooseTarget, describe, formatDetails, playableCopy, playsDirectly, pruneCache, saveFrame, waveform } from './core'
 import { FileStreamServer } from './stream'
 import { Positions } from './positions'
 import * as fs from 'node:fs'
@@ -29,6 +29,8 @@ type FromPage =
   | { type: 'popOut' }
   | { type: 'position'; t: number; duration: number }
   | { type: 'saveFrame'; t: number }
+  | { type: 'caps'; caps: Caps }
+  | { type: 'undecodable' }
 
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(private readonly extensionUri: vscode.Uri) {}
@@ -48,8 +50,23 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       enableScripts: true,
       localResourceRoots: [media, vscode.Uri.file(DEFAULT_CACHE_DIR), vscode.Uri.file(path.dirname(file))],
     }
+    // The page says what its player decodes; builds differ, so the copy's format follows it.
+    let gotCaps: (c: Caps) => void = () => {}
+    const capsReady = new Promise<Caps>((resolve) => {
+      gotCaps = resolve
+      setTimeout(() => resolve(BASELINE_CAPS), 3000)
+    })
+    let deliver: (target?: Target) => Promise<void> = async () => {}
+    let delivered: Target | 'direct' | undefined
     panel.webview.onDidReceiveMessage((m: FromPage) => {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
+      if (m.type === 'caps') gotCaps(m.caps)
+      // A last safety net: what the client claimed it decodes did not play, so remake the copy
+      // in the format every Chromium decodes.
+      if (m.type === 'undecodable' && delivered !== 'vp8') {
+        log.appendLine(`${name}: not decodable as ${delivered}; making a VP8 + Vorbis copy`)
+        void deliver('vp8')
+      }
       if (m.type === 'popOut') void popOut(panel)
       if (m.type === 'position') void positions.set(positionKey, m.t, m.duration)
       if (m.type === 'saveFrame') void saveFrameOf(file, m.t)
@@ -67,37 +84,52 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     const post = (m: unknown) => void panel.webview.postMessage(m)
 
     // The info strip describes the original file; it needs ffprobe, and the player works without it.
-    void describe(file, config().ffprobePath)
+    const c = config()
+    const details = describe(file, c.ffprobePath).catch((err) => {
+      log.appendLine(`info unavailable for ${name}: ${String(err)}`)
+      return undefined
+    })
+    void details
       .then(async (d) => {
+        if (!d) return
         post({ type: 'info', text: formatDetails(d) })
         // The waveform needs the sound track and its length; a silent film gets none.
-        if (d.audioCodec && d.duration > 0) post({ type: 'waveform', peaks: await waveform(file, d.duration, 1200, config().ffmpegPath) })
+        if (d.audioCodec && d.duration > 0) post({ type: 'waveform', peaks: await waveform(file, d.duration, 1200, c.ffmpegPath) })
       })
-      .catch((e) => log.appendLine(`info unavailable for ${name}: ${String(e)}`))
+      .catch((err) => log.appendLine(`waveform unavailable for ${name}: ${String(err)}`))
 
-    try {
-      let target = file
-      if (!playsNatively(file)) {
-        const c = config()
-        target = await playableCopy(file, {
-          ...c,
-          onProgress: (f) => post({ type: 'progress', pct: Math.round(f * 100) }),
-        })
-        log.appendLine(`copy ready ${target}`)
+    const caps = await capsReady
+    log.appendLine(`client decodes: ${Object.entries(caps).filter(([, ok]) => ok).map(([k]) => k).join(' ') || 'nothing reported'}`)
+    deliver = async (forced?: Target) => {
+      try {
+        let target = file
+        if (forced || !playsDirectly(file, await details, caps)) {
+          const format = forced ?? chooseTarget(caps)
+          target = await playableCopy(file, {
+            ...c,
+            target: format,
+            onProgress: (f) => post({ type: 'progress', pct: Math.round(f * 100) }),
+          })
+          delivered = format
+          log.appendLine(`copy ready (${format}) ${target}`)
+        } else {
+          delivered = 'direct'
+        }
+        // Two ways to the same bytes: the webview resource loader, and a forwarded loopback stream
+        // for setups where the first cannot feed a media element (the page tries them in order).
+        const sources = [panel.webview.asWebviewUri(vscode.Uri.file(target)).toString()]
+        if (streamOrigin) {
+          const local = await streams.register(target)
+          sources.push((await vscode.env.asExternalUri(vscode.Uri.parse(local))).toString(true))
+        }
+        post({ type: 'ready', sources, resumeAt: positions.get(positionKey) })
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err)
+        log.appendLine(`error ${name}: ${err instanceof Error ? err.stack : text}`)
+        post({ type: 'error', text })
       }
-      // Two ways to the same bytes: the webview resource loader, and a forwarded loopback stream
-      // for setups where the first cannot feed a media element (the page tries them in order).
-      const sources = [panel.webview.asWebviewUri(vscode.Uri.file(target)).toString()]
-      if (streamOrigin) {
-        const local = await streams.register(target)
-        sources.push((await vscode.env.asExternalUri(vscode.Uri.parse(local))).toString(true))
-      }
-      post({ type: 'ready', sources, resumeAt: positions.get(positionKey) })
-    } catch (e) {
-      const text = e instanceof Error ? e.message : String(e)
-      log.appendLine(`error ${name}: ${e instanceof Error ? e.stack : text}`)
-      post({ type: 'error', text })
     }
+    await deliver()
   }
 }
 

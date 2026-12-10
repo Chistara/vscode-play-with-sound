@@ -24,6 +24,47 @@ export function playsNatively(file: string): boolean {
   return NATIVE.has(path.extname(file).toLowerCase())
 }
 
+/**
+ * What the client's player can decode, as the page measures it with canPlayType. VS Code builds
+ * differ: some have VP9 and Opus, and some (seen on VS Code 1.150 for macOS) only VP8 and Vorbis.
+ */
+export interface Caps {
+  vp9: boolean
+  vp8: boolean
+  av1: boolean
+  opus: boolean
+  vorbis: boolean
+  mp3: boolean
+  flac: boolean
+  wav: boolean
+}
+
+/** What every Chromium-based VS Code decodes; assumed when the page does not say. */
+export const BASELINE_CAPS: Caps = { vp9: false, vp8: true, av1: false, opus: false, vorbis: true, mp3: true, flac: false, wav: true }
+
+/** The format of a playable copy: VP9 + Opus where the client has them, else VP8 + Vorbis. */
+export type Target = 'vp9' | 'vp8'
+
+export function chooseTarget(caps: Caps): Target {
+  return caps.vp9 && caps.opus ? 'vp9' : 'vp8'
+}
+
+const VIDEO_CAP: Record<string, keyof Caps> = { vp9: 'vp9', vp8: 'vp8', av1: 'av1' }
+const AUDIO_CAP: Record<string, keyof Caps> = { opus: 'opus', vorbis: 'vorbis', mp3: 'mp3', flac: 'flac' }
+
+/**
+ * Whether the client can play the file as it is: a container it opens, and every stream in a
+ * codec it decodes. Without codec details (no ffprobe) the container decides.
+ */
+export function playsDirectly(file: string, d: { videoCodec?: string; audioCodec?: string } | undefined, caps: Caps): boolean {
+  if (!playsNatively(file)) return false
+  if (!d) return true
+  const okVideo = !d.videoCodec || Boolean(VIDEO_CAP[d.videoCodec] && caps[VIDEO_CAP[d.videoCodec]])
+  const audio = d.audioCodec ?? ''
+  const okAudio = !audio || (audio.startsWith('pcm_') ? caps.wav : Boolean(AUDIO_CAP[audio] && caps[AUDIO_CAP[audio]]))
+  return okVideo && okAudio
+}
+
 export interface MediaInfo {
   hasVideo: boolean
   hasAudio: boolean
@@ -37,6 +78,8 @@ export interface Options {
   /** A systemd slice to run the conversion in (Linux only); empty for none. */
   slice?: string
   cacheDir?: string
+  /** The copy's format; VP9 + Opus unless the client lacks them. */
+  target?: Target
   /** Called with a fraction 0..1 while ffmpeg works. */
   onProgress?: (fraction: number) => void
 }
@@ -173,15 +216,17 @@ export function formatDetails(d: MediaDetails): string {
 }
 
 /** ffmpeg arguments for the playable copy. A file without a picture gets Opus audio alone. */
-export function ffmpegArgs(input: string, output: string, info: MediaInfo): string[] {
+export function ffmpegArgs(input: string, output: string, info: MediaInfo, target: Target = 'vp9'): string[] {
   const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]
-  if (info.hasVideo) {
+  if (!info.hasVideo) args.push('-vn')
+  else if (target === 'vp9') {
     args.push('-map', '0:v:0', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-b:v', '4M')
   } else {
-    args.push('-vn')
+    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '5M', '-qmin', '4', '-qmax', '42')
   }
-  if (info.hasAudio) args.push('-map', '0:a?', '-c:a', 'libopus', '-b:a', '160k')
-  else args.push('-an')
+  if (!info.hasAudio) args.push('-an')
+  else if (target === 'vp9') args.push('-map', '0:a?', '-c:a', 'libopus', '-b:a', '160k')
+  else args.push('-map', '0:a?', '-c:a', 'libvorbis', '-q:a', '5')
   args.push('-progress', 'pipe:1', '-f', 'webm', output)
   return args
 }
@@ -221,10 +266,11 @@ export async function playableCopy(file: string, opts: Options = {}): Promise<st
     slice = '',
     cacheDir = DEFAULT_CACHE_DIR,
     onProgress = () => {},
+    target = 'vp9',
   } = opts
   const stat = await fs.promises.stat(file)
   await fs.promises.mkdir(cacheDir, { recursive: true })
-  const out = path.join(cacheDir, `${cacheKey(file, stat)}.webm`)
+  const out = path.join(cacheDir, `${cacheKey(file, stat)}.${target}.webm`)
   if (fs.existsSync(out)) {
     const now = new Date()
     await fs.promises.utimes(out, now, now)
@@ -237,7 +283,7 @@ export async function playableCopy(file: string, opts: Options = {}): Promise<st
     const info = await probe(file, ffprobePath)
     if (!info.hasVideo && !info.hasAudio) throw new Error('the file has no video or audio stream')
     const tmp = `${out}.${process.pid}.part`
-    const [cmd, argv] = wrapCommand(ffmpegPath, ffmpegArgs(file, tmp, info), slice)
+    const [cmd, argv] = wrapCommand(ffmpegPath, ffmpegArgs(file, tmp, info, target), slice)
     await new Promise<void>((resolve, reject) => {
       const child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'] })
       let err = ''

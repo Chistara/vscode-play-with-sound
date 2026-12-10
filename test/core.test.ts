@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PeakMeter, cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, waveform, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
+import { BASELINE_CAPS, PeakMeter, cacheKey, chooseTarget, playsDirectly, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, waveform, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -43,7 +43,35 @@ describe('playsNatively', () => {
   })
 })
 
+const MAC_1_150 = BASELINE_CAPS // seen on VS Code 1.150 for macOS: no VP9, no Opus
+const FULL = { ...BASELINE_CAPS, vp9: true, opus: true, flac: true }
+
+describe('what the client decodes', () => {
+  it('copies to VP9 + Opus only where both decode, else VP8 + Vorbis', () => {
+    expect(chooseTarget(FULL)).toBe('vp9')
+    expect(chooseTarget(MAC_1_150)).toBe('vp8')
+    expect(chooseTarget({ ...FULL, opus: false })).toBe('vp8')
+  })
+  it('plays a file directly only when the client decodes every stream', () => {
+    const vp9opus = { videoCodec: 'vp9', audioCodec: 'opus' }
+    expect(playsDirectly('a.webm', vp9opus, FULL)).toBe(true)
+    expect(playsDirectly('a.webm', vp9opus, MAC_1_150)).toBe(false)
+    expect(playsDirectly('a.webm', { videoCodec: 'vp8', audioCodec: 'vorbis' }, MAC_1_150)).toBe(true)
+    expect(playsDirectly('a.mp3', { audioCodec: 'mp3' }, MAC_1_150)).toBe(true)
+    expect(playsDirectly('a.wav', { audioCodec: 'pcm_s16le' }, MAC_1_150)).toBe(true)
+    expect(playsDirectly('a.flac', { audioCodec: 'flac' }, MAC_1_150)).toBe(false)
+    expect(playsDirectly('a.mp4', { videoCodec: 'vp9' }, FULL)).toBe(false)
+    expect(playsDirectly('a.webm', undefined, MAC_1_150)).toBe(true)
+  })
+})
+
 describe('ffmpegArgs', () => {
+  it('encodes VP8 + Vorbis for the vp8 target', () => {
+    const args = ffmpegArgs('in.mp4', 'out.webm', { hasVideo: true, hasAudio: true, duration: 1 }, 'vp8')
+    expect(args[args.indexOf('-c:v') + 1]).toBe('libvpx')
+    expect(args[args.indexOf('-c:a') + 1]).toBe('libvorbis')
+  })
+
   it('makes VP9 and Opus in WebM for a film', () => {
     const args = ffmpegArgs('in.mp4', 'out.webm', { hasVideo: true, hasAudio: true, duration: 1 })
     expect(args).toEqual(expect.arrayContaining(['libvpx-vp9', 'libopus', 'webm']))
@@ -188,6 +216,24 @@ describe.skipIf(!hasFfmpeg())('playableCopy (needs ffmpeg with libvpx and libopu
     expect((await probe(out)).hasAudio).toBe(true)
     expect(await playableCopy(src, { cacheDir })).toBe(out)
     expect(fs.readdirSync(cacheDir).filter((n) => n.endsWith('.part'))).toEqual([])
+  })
+
+  it('makes a VP8/Vorbis copy for a client without VP9 and Opus, kept apart from the VP9 one', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'film.mp4')
+    execFileSync('ffmpeg', [
+      '-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc=size=160x284:rate=10:duration=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', src,
+    ])
+    const cacheDir = path.join(dir, 'cache')
+    const out = await playableCopy(src, { cacheDir, target: 'vp8' })
+    const codecs = JSON.parse(
+      execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', out]).toString(),
+    ).streams.map((s: { codec_name: string }) => s.codec_name)
+    expect(codecs.sort()).toEqual(['vorbis', 'vp8'])
+    expect(await playableCopy(src, { cacheDir, target: 'vp9' })).not.toBe(out)
   })
 
   it('reports a missing ffmpeg clearly', async () => {

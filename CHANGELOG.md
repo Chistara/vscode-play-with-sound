@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Films no longer fail with "cannot decode (code 4)" on VS Code builds without VP9 and Opus (seen on VS Code
+  1.150 for macOS). The player now asks the client what it decodes and makes the copy in a format it plays:
+  VP9 + Opus where available, otherwise VP8 + Vorbis. A `.webm` the client cannot decode is converted too, and if
+  a copy still does not play, it is remade as VP8 + Vorbis by itself.
+
 ### Added
 
 - A waveform under the player: the outline of the sound, the played part filled in, and a playhead. Click or drag
