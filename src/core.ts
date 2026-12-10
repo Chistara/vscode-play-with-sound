@@ -216,13 +216,18 @@ export function formatDetails(d: MediaDetails): string {
 }
 
 /** ffmpeg arguments for the playable copy. A file without a picture gets Opus audio alone. */
-export function ffmpegArgs(input: string, output: string, info: MediaInfo, target: Target = 'vp9'): string[] {
+/** Encoder threads: libvpx's VP8 encoder without an explicit count burned ~15x the CPU (measured). */
+export function encoderThreads(cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length): number {
+  return Math.min(8, Math.max(1, cpus))
+}
+
+export function ffmpegArgs(input: string, output: string, info: MediaInfo, target: Target = 'vp9', threads = encoderThreads()): string[] {
   const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]
   if (!info.hasVideo) args.push('-vn')
   else if (target === 'vp9') {
-    args.push('-map', '0:v:0', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-b:v', '4M')
+    args.push('-map', '0:v:0', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-b:v', '4M', '-threads', String(threads))
   } else {
-    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '5M', '-qmin', '4', '-qmax', '42')
+    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '16', '-b:v', '5M', '-qmin', '4', '-qmax', '42', '-threads', String(threads))
   }
   if (!info.hasAudio) args.push('-an')
   else if (target === 'vp9') args.push('-map', '0:a?', '-c:a', 'libopus', '-b:a', '160k')

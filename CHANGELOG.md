@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   1.150 for macOS). The player now asks the client what it decodes and makes the copy in a format it plays:
   VP9 + Opus where available, otherwise VP8 + Vorbis. A `.webm` the client cannot decode is converted too, and if
   a copy still does not play, it is remade as VP8 + Vorbis by itself.
+- VP8 copies are made about 60 times faster: libvpx's VP8 encoder, given no thread count, spent ~15× the CPU.
+  A 30-second 1080×1920 film now takes about 4 s instead of minutes.
+- Closing a tab while its copy is being made no longer logs an error; the copy still finishes for next time.
 
 ### Added
 

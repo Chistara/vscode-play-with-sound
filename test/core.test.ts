@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BASELINE_CAPS, PeakMeter, cacheKey, chooseTarget, playsDirectly, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, waveform, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
+import { BASELINE_CAPS, PeakMeter, encoderThreads, cacheKey, chooseTarget, playsDirectly, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, waveform, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -70,6 +70,12 @@ describe('ffmpegArgs', () => {
     const args = ffmpegArgs('in.mp4', 'out.webm', { hasVideo: true, hasAudio: true, duration: 1 }, 'vp8')
     expect(args[args.indexOf('-c:v') + 1]).toBe('libvpx')
     expect(args[args.indexOf('-c:a') + 1]).toBe('libvorbis')
+    expect(args[args.indexOf('-threads') + 1]).toBe(String(encoderThreads()))
+  })
+  it('caps encoder threads at 8 and never goes below 1', () => {
+    expect(encoderThreads(32)).toBe(8)
+    expect(encoderThreads(4)).toBe(4)
+    expect(encoderThreads(0)).toBe(1)
   })
 
   it('makes VP9 and Opus in WebM for a film', () => {

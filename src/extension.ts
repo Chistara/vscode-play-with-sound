@@ -57,6 +57,10 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       setTimeout(() => resolve(BASELINE_CAPS), 3000)
     })
     let deliver: (target?: Target) => Promise<void> = async () => {}
+    // A tab closed during a conversion: the copy still finishes (reopening is then instant), but
+    // nothing is sent to the page that is gone.
+    let closed = false
+    panel.onDidDispose(() => { closed = true })
     let delivered: Target | 'direct' | undefined
     panel.webview.onDidReceiveMessage((m: FromPage) => {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
@@ -81,7 +85,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       log.appendLine(`stream fallback unavailable: ${String(e)}`)
     }
     panel.webview.html = page(panel.webview, media, name, streamOrigin)
-    const post = (m: unknown) => void panel.webview.postMessage(m)
+    const post = (m: unknown) => { if (!closed) void panel.webview.postMessage(m) }
 
     // The info strip describes the original file; it needs ffprobe, and the player works without it.
     const c = config()
@@ -112,6 +116,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
           })
           delivered = format
           log.appendLine(`copy ready (${format}) ${target}`)
+          if (closed) return
         } else {
           delivered = 'direct'
         }
