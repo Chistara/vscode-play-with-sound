@@ -51,20 +51,48 @@
         "displayName": "Play with Sound",
         "priority": "default",
         "selector": [
-          { "filenamePattern": "*.mp4" },
-          { "filenamePattern": "*.mov" },
-          { "filenamePattern": "*.m4v" },
-          { "filenamePattern": "*.mkv" },
-          { "filenamePattern": "*.avi" },
-          { "filenamePattern": "*.webm" },
-          { "filenamePattern": "*.m4a" },
-          { "filenamePattern": "*.aac" },
-          { "filenamePattern": "*.mp3" },
-          { "filenamePattern": "*.wav" },
-          { "filenamePattern": "*.ogg" },
-          { "filenamePattern": "*.oga" },
-          { "filenamePattern": "*.opus" },
-          { "filenamePattern": "*.flac" }
+          {
+            "filenamePattern": "*.mp4"
+          },
+          {
+            "filenamePattern": "*.mov"
+          },
+          {
+            "filenamePattern": "*.m4v"
+          },
+          {
+            "filenamePattern": "*.mkv"
+          },
+          {
+            "filenamePattern": "*.avi"
+          },
+          {
+            "filenamePattern": "*.webm"
+          },
+          {
+            "filenamePattern": "*.m4a"
+          },
+          {
+            "filenamePattern": "*.aac"
+          },
+          {
+            "filenamePattern": "*.mp3"
+          },
+          {
+            "filenamePattern": "*.wav"
+          },
+          {
+            "filenamePattern": "*.ogg"
+          },
+          {
+            "filenamePattern": "*.oga"
+          },
+          {
+            "filenamePattern": "*.opus"
+          },
+          {
+            "filenamePattern": "*.flac"
+          }
         ]
       }
     ],
@@ -146,6 +174,7 @@
     "@types/vscode": "~1.90.0",
     "@vscode/vsce": "^3.2.0",
     "esbuild": "^0.25.0",
+    "picomatch": "^4.0.7",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   }
