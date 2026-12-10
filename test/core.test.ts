@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PeakMeter, detailsFromProbe, formatDetails, frameFileName, parseRate, saveFrame, waveform } from '../src/core'
+import { PeakMeter, copyArgs, detailsFromProbe, encoderThreads, formatDetails, frameFileName, parseProgress, parseRate, pruneCopies, saveFrame, startCopy, waveform, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -102,5 +102,71 @@ describe('media details', () => {
   it('describes an audio file', () => {
     const d = detailsFromProbe({ streams: [{ codec_type: 'audio', codec_name: 'mp3', sample_rate: '44100', channels: 1 }], format: { duration: '61', size: '980000' } })
     expect(formatDetails(d)).toBe('mp3 44.1 kHz mono · 1:01 · 957 KB')
+  })
+})
+
+describe('the copy for VS Code\'s player', () => {
+  it('encodes VP8 + Vorbis with an explicit thread count', () => {
+    const args = copyArgs('in.mp4', 'out.webm', { videoCodec: 'h264', audioCodec: 'aac' }, 8)
+    expect(args[args.indexOf('-c:v') + 1]).toBe('libvpx')
+    expect(args[args.indexOf('-c:a') + 1]).toBe('libvorbis')
+    expect(args[args.indexOf('-threads') + 1]).toBe('8')
+    expect(copyArgs('in.m4a', 'o.webm', { audioCodec: 'aac' })).toContain('-vn')
+    expect(copyArgs('in.mp4', 'o.webm', { videoCodec: 'h264' })).toContain('-an')
+  })
+  it('caps encoder threads at 8 and never goes below 1', () => {
+    expect(encoderThreads(32)).toBe(8)
+    expect(encoderThreads(4)).toBe(4)
+    expect(encoderThreads(0)).toBe(1)
+  })
+  it('runs ffmpeg at low priority, in a slice where asked', () => {
+    expect(wrapCommand('ffmpeg', ['-i', 'a'], '', 'linux', true)).toEqual(['nice', ['-n', '10', 'ffmpeg', '-i', 'a']])
+    expect(wrapCommand('ffmpeg', ['-i', 'a'], 'batch.slice', 'linux', true)[0]).toBe('systemd-run')
+    expect(wrapCommand('ffmpeg', ['-i', 'a'], 'batch.slice', 'win32', false)).toEqual(['ffmpeg', ['-i', 'a']])
+  })
+  it('reads ffmpeg progress', () => {
+    expect(parseProgress('frame=1\nout_time_us=1500000\nout_time_us=2500000\n')).toBe(2.5)
+    expect(parseProgress('frame=1\n')).toBeUndefined()
+  })
+  it('tidies old copies and stale parts', () => {
+    const dir = tempDir()
+    const now = Date.now()
+    const touch = (n: string, daysOld: number) => {
+      const p = path.join(dir, n)
+      fs.writeFileSync(p, 'x')
+      const t = new Date(now - daysOld * 86_400_000)
+      fs.utimesSync(p, t, t)
+      return p
+    }
+    const old = touch('a.vp8.webm', 8)
+    const fresh = touch('b.vp8.webm', 1)
+    const stale = touch('c.vp8.webm.1.part', 2)
+    const running = touch('d.vp8.webm.2.part', 0)
+    expect(pruneCopies(dir, { now }).sort()).toEqual([old, stale].sort())
+    expect(fs.existsSync(fresh) && fs.existsSync(running)).toBe(true)
+  })
+})
+
+describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx and libvorbis)', () => {
+  it('makes a VP8/Vorbis copy once, then reuses it', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'film.mp4')
+    execFileSync('ffmpeg', [
+      '-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc=size=160x284:rate=10:duration=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', src,
+    ])
+    const cacheDir = path.join(dir, 'copies')
+    const copy = startCopy(src, { videoCodec: 'h264', audioCodec: 'aac', duration: 1 }, { dir: cacheDir })
+    expect(copy.finished()).toBe(false)
+    const out = await copy.done
+    expect(copy.finished()).toBe(true)
+    const codecs = JSON.parse(
+      execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', out]).toString(),
+    ).streams.map((s: { codec_name: string }) => s.codec_name)
+    expect(codecs.sort()).toEqual(['vorbis', 'vp8'])
+    expect(fs.readdirSync(cacheDir).filter((n) => n.endsWith('.part'))).toEqual([])
+    expect(startCopy(src, { videoCodec: 'h264', audioCodec: 'aac', duration: 1 }, { dir: cacheDir }).path).toBe(out)
   })
 })

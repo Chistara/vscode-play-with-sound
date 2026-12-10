@@ -1,11 +1,13 @@
 /**
  * The part of Play with Sound that runs without VS Code: what a media file is, its waveform, and
- * a frame of it as a PNG. All read from the original file with ffprobe and ffmpeg; nothing is
- * converted, because the user's own browser plays the original.
+ * a frame of it as a PNG, read from the original with ffprobe and ffmpeg; and, for a VS Code
+ * build that cannot decode the original, a VP8 + Vorbis copy that can be played while it is written.
  */
 import { spawn, execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 const execFileAsync = promisify(execFile)
@@ -180,4 +182,150 @@ export async function waveform(file: string, duration: number, buckets = 1200, f
     child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}: ${err.trim().slice(-300)}`))))
   })
   return meter.finish()
+}
+
+/** Encoder threads: libvpx's VP8 encoder without an explicit count burned ~15x the CPU (measured). */
+export function encoderThreads(cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length): number {
+  return Math.min(8, Math.max(1, cpus))
+}
+
+/**
+ * ffmpeg arguments for a copy VS Code's own player decodes: VP8 video and Vorbis sound in WebM,
+ * the one pair every VS Code build plays (some lack H.264, AAC, VP9 and Opus). High bit rate,
+ * real-time speed: it runs about 7x faster than playback, so playing can start as it is written.
+ */
+export function copyArgs(input: string, output: string, d: { videoCodec?: string; audioCodec?: string }, threads = encoderThreads()): string[] {
+  const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]
+  if (d.videoCodec) {
+    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '16', '-b:v', '8M', '-crf', '10', '-qmin', '4', '-qmax', '40', '-threads', String(threads))
+  } else {
+    args.push('-vn')
+  }
+  if (d.audioCodec) args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
+  else args.push('-an')
+  args.push('-progress', 'pipe:1', '-f', 'webm', output)
+  return args
+}
+
+/** Runs ffmpeg at low priority: in a systemd slice when one is named (Linux), else under `nice`. */
+export function wrapCommand(
+  ffmpeg: string,
+  args: string[],
+  slice: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  hasSystemd = fs.existsSync('/run/systemd/system'),
+): [string, string[]] {
+  if (platform === 'win32') return [ffmpeg, args]
+  if (slice && platform === 'linux' && hasSystemd) {
+    return ['systemd-run', ['--scope', '--quiet', `--slice=${slice}`, '--', 'nice', '-n', '10', ffmpeg, ...args]]
+  }
+  return ['nice', ['-n', '10', ffmpeg, ...args]]
+}
+
+/** The latest position, in seconds, in a chunk of ffmpeg's `-progress` output. */
+export function parseProgress(chunk: string): number | undefined {
+  let last: number | undefined
+  for (const m of chunk.matchAll(/out_time_us=(\d+)/g)) last = Number(m[1]) / 1e6
+  return last
+}
+
+/** One conversion: readable from `part` while it runs, then complete at `path`. */
+export interface Copy {
+  /** The finished copy; exists once `done` resolves. */
+  path: string
+  /** The file being written; readable while the copy runs. */
+  part: string
+  finished(): boolean
+  /** 0..1 */
+  progress(): number
+  done: Promise<string>
+}
+
+export const COPY_DIR = path.join(os.homedir(), '.cache', 'play-with-sound')
+
+const copies = new Map<string, Copy>()
+
+/**
+ * Starts (or joins) the VS Code copy of `file`. Copies are keyed on path, size and modification
+ * time, so an edited file gets a fresh one; a finished copy is reused at once.
+ */
+export function startCopy(
+  file: string,
+  d: { videoCodec?: string; audioCodec?: string; duration: number },
+  opts: { ffmpegPath?: string; slice?: string; dir?: string } = {},
+): Copy {
+  const { ffmpegPath = 'ffmpeg', slice = '', dir = COPY_DIR } = opts
+  const stat = fs.statSync(file)
+  const key = createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
+  const final = path.join(dir, `${key}.vp8.webm`)
+  const known = copies.get(final)
+  if (known) return known
+  if (fs.existsSync(final)) {
+    const now = new Date()
+    fs.utimesSync(final, now, now)
+    const ready: Copy = { path: final, part: final, finished: () => true, progress: () => 1, done: Promise.resolve(final) }
+    copies.set(final, ready)
+    return ready
+  }
+  fs.mkdirSync(dir, { recursive: true })
+  const part = `${final}.${process.pid}.part`
+  let finished = false
+  let progress = 0
+  const done = new Promise<string>((resolve, reject) => {
+    const [cmd, argv] = wrapCommand(ffmpegPath, copyArgs(file, part, d), slice)
+    const child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let err = ''
+    child.stderr.on('data', (b: Buffer) => {
+      err = (err + b.toString()).slice(-2000)
+    })
+    child.stdout.on('data', (b: Buffer) => {
+      const t = parseProgress(b.toString())
+      if (t !== undefined && d.duration > 0) progress = Math.min(1, t / d.duration)
+    })
+    child.on('error', (e: NodeJS.ErrnoException) =>
+      reject(e.code === 'ENOENT' ? new Error(`${cmd} was not found: install ffmpeg or set playWithSound.ffmpegPath`) : e),
+    )
+    child.on('close', (code) => {
+      if (code === 0 && fs.existsSync(part)) {
+        fs.renameSync(part, final)
+        finished = true
+        progress = 1
+        resolve(final)
+      } else {
+        fs.rmSync(part, { force: true })
+        reject(new Error(`ffmpeg exited with code ${code}: ${err.trim().slice(-400)}`))
+      }
+    })
+  })
+  done.catch(() => copies.delete(final))
+  const copy: Copy = { path: final, part, finished: () => finished, progress: () => progress, done }
+  copies.set(final, copy)
+  return copy
+}
+
+/**
+ * Removes copies unused for `maxDays`, then the least recently used past `maxBytes`, and
+ * unfinished parts older than a day. Returns what it removed.
+ */
+export function pruneCopies(dir = COPY_DIR, { maxDays = 7, maxBytes = 3 * 1024 ** 3, now = Date.now() } = {}): string[] {
+  if (!fs.existsSync(dir)) return []
+  const files = fs
+    .readdirSync(dir)
+    .map((n) => {
+      const p = path.join(dir, n)
+      const s = fs.statSync(p)
+      return { p, size: s.size, t: s.mtimeMs, part: n.endsWith('.part') }
+    })
+    .sort((a, b) => a.t - b.t)
+  let total = files.reduce((n, f) => n + f.size, 0)
+  const removed: string[] = []
+  for (const f of files) {
+    const age = now - f.t
+    if ((f.part && age > 86_400_000) || (!f.part && (age > maxDays * 86_400_000 || total > maxBytes))) {
+      fs.rmSync(f.p, { force: true })
+      total -= f.size
+      removed.push(f.p)
+    }
+  }
+  return removed
 }
