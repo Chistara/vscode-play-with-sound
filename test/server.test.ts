@@ -59,7 +59,9 @@ describe('PlayerServer', () => {
     resumeAt: () => 12.5,
     position: (t, d) => void calls.push(`position ${t} ${d}`),
     saveFrame: async (t) => (calls.push(`frame ${t}`), '/x/clip.frame.png'),
+    seen: (what) => void seen.push(what),
   }
+  const seen: string[] = []
   afterAll(() => {
     server.dispose()
     fs.rmSync(dir, { recursive: true, force: true })
@@ -103,6 +105,16 @@ describe('PlayerServer', () => {
     expect((await fetch(base + 'frame?t=1')).status).toBe(404)
     expect((await fetch(base + 'frame?t=-1', { method: 'POST' })).status).toBe(404)
     expect(calls).toEqual(['frame 3.5', 'position 7 30'])
+  })
+
+  it('says once when the browser loads the page and reads the file', async () => {
+    seen.length = 0
+    const base = await server.open(session)
+    await fetch(base)
+    await fetch(base)
+    await (await fetch(base + 'media')).text()
+    await (await fetch(base + 'media', { headers: { Range: 'bytes=0-1' } })).text()
+    expect(seen).toEqual(['page', 'media'])
   })
 
   it('reaches nothing outside its routes', async () => {

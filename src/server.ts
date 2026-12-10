@@ -65,6 +65,8 @@ export interface Session {
   position(t: number, duration: number): void
   /** Saves the frame at `t` seconds and returns where it went. */
   saveFrame(t: number): Promise<string>
+  /** Told once when the browser loads the page and once when it starts reading the file. */
+  seen?(what: 'page' | 'media'): void
 }
 
 const escapeHtml = (s: string) =>
@@ -105,6 +107,7 @@ export class PlayerServer {
   private ready: Promise<number> | undefined
   private readonly sessions = new Map<string, Session>()
   private readonly peaks = new Map<string, Promise<number[]>>()
+  private readonly seen = new Set<string>()
 
   /** @param assets the folder holding player.js and player.css */
   constructor(private readonly assets: string) {}
@@ -156,12 +159,22 @@ export class PlayerServer {
     if (!session) return void res.writeHead(404).end()
     const get = req.method === 'GET' || req.method === 'HEAD'
     const post = req.method === 'POST'
+    const once = (what: 'page' | 'media') => {
+      const k = `${token}\0${what}`
+      if (this.seen.has(k)) return
+      this.seen.add(k)
+      session.seen?.(what)
+    }
     if (route === '' && get) {
+      once('page')
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       return void res.end(req.method === 'HEAD' ? undefined : pageHtml(path.basename(session.file)))
     }
     if ((route === 'player.js' || route === 'player.css') && get) return sendFile(req, res, path.join(this.assets, route))
-    if (route === 'media' && get) return sendFile(req, res, session.file)
+    if (route === 'media' && get) {
+      once('media')
+      return sendFile(req, res, session.file)
+    }
     if (route === 'info' && get) {
       return json(res, 200, { name: path.basename(session.file), info: await session.info().catch(() => ''), resumeAt: session.resumeAt() })
     }

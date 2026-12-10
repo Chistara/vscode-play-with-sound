@@ -36,6 +36,7 @@ async function playerUrl(file: string): Promise<string> {
       log.appendLine(`no details for ${path.basename(file)} (is ffprobe installed?): ${String(e)}`)
       return undefined
     })
+    let lastLogged = 0
     local = await server.open({
       file,
       info: async () => {
@@ -46,8 +47,16 @@ async function playerUrl(file: string): Promise<string> {
         const d = await details
         return d?.audioCodec && d.duration > 0 ? waveform(file, d.duration, 1200, c.ffmpegPath) : []
       },
+      seen: (what) => log.appendLine(`${path.basename(file)}: the browser ${what === 'page' ? 'loaded the player' : 'is reading the file'}`),
       resumeAt: () => positions.get(key) ?? 0,
-      position: (t, duration) => void positions.set(key, t, duration),
+      position: (t, duration) => {
+        // The page reports every few seconds; the log keeps one line per half minute.
+        if (Date.now() - lastLogged > 30_000) {
+          lastLogged = Date.now()
+          log.appendLine(`${path.basename(file)}: played to ${t.toFixed(0)} s of ${duration.toFixed(0)} s`)
+        }
+        void positions.set(key, t, duration)
+      },
       saveFrame: async (t) => {
         const out = await saveFrame(file, t, undefined, c.ffmpegPath)
         log.appendLine(`frame saved ${out}`)
