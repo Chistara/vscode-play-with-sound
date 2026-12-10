@@ -5,6 +5,7 @@
 <p align="center">
 Watch <b>and hear</b> .mp4, .mov, .mkv, .m4a and other media files inside VS Code.<br>
 <a href="https://github.com/Chistara/vscode-play-with-sound/actions/workflows/ci.yml"><img src="https://github.com/Chistara/vscode-play-with-sound/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://marketplace.visualstudio.com/items?itemName=chistara.play-with-sound"><img src="https://img.shields.io/visual-studio-marketplace/v/chistara.play-with-sound?label=Marketplace" alt="Visual Studio Marketplace version"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
 </p>
 
@@ -36,6 +37,16 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
 - **Resumes where you stopped.** Reopen a long recording and it continues from where you left it.
 - **Keeps its cache small.** Copies unused for 7 days, or past 3 GB, are removed. Both limits are settings.
 - **Is private.** Nothing leaves your machine: there is no network access, telemetry or upload.
+
+## Install
+
+In VS Code, open the Extensions view (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>), search for
+**Play with Sound**, and click **Install**. Or install it from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=chistara.play-with-sound), or run:
+
+```sh
+code --install-extension chistara.play-with-sound
+```
 
 ## Requirements
 

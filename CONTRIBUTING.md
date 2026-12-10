@@ -38,4 +38,6 @@ installable package, run `npm run package`, then install the `.vsix` with *Exten
 
 1. Bump `version` in `package.json` and add its section to `CHANGELOG.md`.
 2. Commit, then tag the commit `vX.Y.Z` and push the tag.
-3. The *Release* workflow tests, packages and publishes a GitHub release with the `.vsix` attached.
+3. The *Release* workflow tests and packages the extension, publishes it to the Visual Studio Marketplace and Open VSX
+   (when the `VSCE_PAT` and `OVSX_PAT` repository secrets are set), and publishes a GitHub release with the `.vsix`
+   attached.

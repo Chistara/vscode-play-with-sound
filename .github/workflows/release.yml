@@ -33,6 +33,19 @@ jobs:
 
       - run: npx vsce package --no-dependencies --out "play-with-sound-${GITHUB_REF_NAME#v}.vsix"
 
+      # Store publishing runs only when its token is set (repository secrets VSCE_PAT and OVSX_PAT).
+      - name: Publish to the Visual Studio Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        if: env.VSCE_PAT != ''
+        run: npx vsce publish --no-dependencies --packagePath play-with-sound-*.vsix
+
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        if: env.OVSX_PAT != ''
+        run: npx --yes ovsx@0.10 publish play-with-sound-*.vsix -p "$OVSX_PAT"
+
       - name: Publish the GitHub release with the .vsix
         env:
           GH_TOKEN: ${{ github.token }}
