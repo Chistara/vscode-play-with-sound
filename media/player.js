@@ -1,177 +1,109 @@
 // @ts-check
-// The player page. It tries each source the extension offers in order, and reports to the
-// "Play with Sound" output channel what the client can decode when every source fails.
+// The player page, opened in the user's own browser by the Play with Sound extension. The browser
+// decodes the original file itself (H.264, AAC, HEVC in hardware), so nothing is converted. The
+// extension's loopback server answers the routes this page uses: media, info, peaks, frame, position.
 ;(function () {
-  // @ts-ignore acquireVsCodeApi is provided by the VS Code webview host
-  const vscode = acquireVsCodeApi()
   const video = /** @type {HTMLVideoElement} */ (document.getElementById('player'))
   const status = /** @type {HTMLElement} */ (document.getElementById('status'))
   const name = document.body.dataset.name || ''
-  const BLOB_LIMIT = 300 * 1024 * 1024
-
-  /** @type {string[]} */
-  let sources = []
-  let resumeAt = 0
-  let index = -1
-  let triedBlob = false
-
-  const log = (/** @type {string} */ text) => vscode.postMessage({ type: 'log', text })
   const say = (/** @type {string} */ text) => {
     status.textContent = text
-    log(text)
   }
+  const post = (/** @type {string} */ route) => fetch(route, { method: 'POST' })
 
-  const KINDS = {
-    'webm vp9+opus': 'video/webm; codecs="vp9,opus"',
-    'webm vp8+vorbis': 'video/webm; codecs="vp8,vorbis"',
-    'mp4 h264+aac': 'video/mp4; codecs="avc1.42E01E,mp4a.40.2"',
-    mp3: 'audio/mpeg',
-    'ogg opus': 'audio/ogg; codecs="opus"',
-  }
-
-  async function diagnose() {
-    const can = Object.entries(KINDS)
-      .map(([k, t]) => `${k}=${video.canPlayType(t) || 'no'}`)
-      .join(', ')
-    const fetched = await Promise.all(
-      sources.map(async (src, i) => {
-        try {
-          const r = await fetch(src, { headers: { Range: 'bytes=0-15' } })
-          return `#${i} ${r.status} ${r.headers.get('content-type') || ''} ${r.headers.get('content-range') || 'no-range'}`
-        } catch (e) {
-          return `#${i} fetch failed: ${e}`
-        }
-      }),
-    )
-    log(`diagnose: ${can} | ${fetched.join(' | ')} | ${navigator.userAgent}`)
-  }
-
-  // Tell the extension what this client decodes: VS Code builds differ (some lack VP9 and Opus).
-  const can = (/** @type {string} */ t) => video.canPlayType(t) !== ''
-  vscode.postMessage({
-    type: 'caps',
-    caps: {
-      vp9: can('video/webm; codecs="vp9"'),
-      vp8: can('video/webm; codecs="vp8"'),
-      av1: can('video/webm; codecs="av01.0.05M.08"'),
-      opus: can('audio/webm; codecs="opus"'),
-      vorbis: can('audio/webm; codecs="vorbis"'),
-      mp3: can('audio/mpeg'),
-      flac: can('audio/flac'),
-      wav: can('audio/wav'),
-    },
-  })
-
-  function next() {
-    index += 1
-    if (index < sources.length) {
-      video.src = sources[index]
-      video.hidden = false
-      status.textContent = `${name} · press play`
-      video.play().catch(() => {})
-      return
-    }
-    void lastResort()
-  }
-
-  /** Reads the whole file into memory, which avoids any streaming problem; small files only. */
-  async function lastResort() {
-    if (triedBlob) return
-    triedBlob = true
-    await diagnose()
-    for (const src of sources) {
-      try {
-        status.textContent = `${name}: loading the whole file, then playing…`
-        const head = await fetch(src, { method: 'HEAD' }).catch(() => undefined)
-        const size = Number(head?.headers.get('content-length') || 0)
-        if (size > BLOB_LIMIT) continue
-        const r = await fetch(src)
-        if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        video.src = URL.createObjectURL(await r.blob())
-        video.play().catch(() => {})
-        return
-      } catch (e) {
-        log(`blob from #${sources.indexOf(src)} failed: ${e}`)
-      }
-    }
-    say(`${name}: could not be played here. Details: Output → Play with Sound.`)
-    vscode.postMessage({ type: 'undecodable' })
-  }
+  let resumeAt = 0
+  let note = ''
+  const clock = (/** @type {number} */ t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
   video.addEventListener('error', () => {
     const code = video.error ? video.error.code : 0
-    log(`player error code ${code} on ${triedBlob ? 'in-memory copy' : `source #${index}`}`)
-    if (triedBlob) {
-      say(`${name}: this client cannot decode the file (code ${code}). Details: Output → Play with Sound.`)
-      vscode.postMessage({ type: 'undecodable' })
-      return
-    }
-    next()
+    say(code === 4
+      ? `${name}: this browser cannot decode this file (code 4). Try Safari or Chrome; .avi and some .mkv files play in neither.`
+      : `${name}: the file could not be loaded (code ${code}). Is VS Code still open?`)
   })
-  let note = ''
   video.addEventListener('playing', () => {
-    say(`${name} · playing with sound${note}${loopNote()}`)
+    say(`${name} · playing the original${note}${loopNote()}`)
     note = ''
   })
+  video.addEventListener('pause', () => {
+    if (!video.ended) say(`${name} · paused at ${clock(video.currentTime)}${loopNote()}`)
+  })
 
-  // Resume where the file was left; report the position every few seconds and on pause.
-  const clock = (/** @type {number} */ t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
-  video.addEventListener('loadedmetadata', () => {
+  // What the file is, and where it was left.
+  fetch('info')
+    .then((r) => r.json())
+    .then((/** @type {{ info: string, resumeAt: number }} */ d) => {
+      const info = /** @type {HTMLElement} */ (document.getElementById('info'))
+      info.textContent = d.info
+      info.hidden = !d.info
+      resumeAt = d.resumeAt || 0
+      if (video.readyState >= 1) resume()
+    })
+    .catch(() => {})
+  function resume() {
     if (resumeAt > 0 && resumeAt < video.duration) {
       video.currentTime = resumeAt
       note = ` · resumed at ${clock(resumeAt)} (Home: from the start)`
-      status.textContent = `${name}${note}`
-      resumeAt = 0
+      say(`${name}${note}`)
     }
-  })
+    resumeAt = 0
+  }
+  video.addEventListener('loadedmetadata', resume)
+  // Browsers start a fresh tab muted or paused; say how to start it rather than sit silently.
+  video.addEventListener('canplay', () => {
+    if (video.paused && !video.ended) {
+      say(`${name}${note} · press Space or ▶ to play`)
+    }
+  }, { once: true })
+
+  // Report the position every few seconds, on pause, at the end and when the tab closes.
   let lastSent = 0
-  const report = () => {
+  const report = (beacon = false) => {
     if (!video.duration || Math.abs(video.currentTime - lastSent) < 1) return
     lastSent = video.currentTime
-    vscode.postMessage({ type: 'position', t: video.currentTime, duration: video.duration })
+    const route = `position?t=${video.currentTime.toFixed(1)}&d=${video.duration.toFixed(1)}`
+    if (beacon && navigator.sendBeacon) navigator.sendBeacon(route)
+    else post(route).catch(() => {})
   }
   video.addEventListener('timeupdate', () => {
     if (Math.abs(video.currentTime - lastSent) >= 5) report()
   })
-  video.addEventListener('pause', report)
-  video.addEventListener('ended', report)
-  window.addEventListener('pagehide', report)
+  video.addEventListener('pause', () => report())
+  video.addEventListener('ended', () => report())
+  window.addEventListener('pagehide', () => report(true))
 
-  // Window in window: the browser's picture-in-picture where the client allows it, otherwise the
-  // extension moves the player into a floating VS Code window that stays on top.
+  // Picture in picture: the film floats over every window, the browser's own.
   const tools = /** @type {HTMLElement} */ (document.getElementById('tools'))
   const pipButton = /** @type {HTMLButtonElement} */ (document.getElementById('pip'))
-  const popButton = /** @type {HTMLButtonElement} */ (document.getElementById('pop'))
-  const popOut = () => vscode.postMessage({ type: 'popOut' })
   async function pictureInPicture() {
     try {
       if (document.pictureInPictureElement) return await document.exitPictureInPicture()
-      if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) throw new Error('not available')
       await video.requestPictureInPicture()
     } catch (e) {
-      log(`picture-in-picture refused (${e}); using a floating window`)
-      popOut()
+      say(`${name}: picture in picture is not available here (${e})`)
     }
   }
+  pipButton.addEventListener('click', () => void pictureInPicture())
+
+  // Save the exact frame at full resolution, taken from the original file next to it.
   const frameButton = /** @type {HTMLButtonElement} */ (document.getElementById('frame'))
-  const saveFrame = () => {
+  async function saveFrame() {
     if (!video.videoWidth) return
     video.pause()
-    vscode.postMessage({ type: 'saveFrame', t: video.currentTime })
+    say(`${name}: saving the frame at ${clock(video.currentTime)}…`)
+    try {
+      const r = await post(`frame?t=${video.currentTime.toFixed(3)}`)
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
+      say(`${name}: saved ${d.saved.split(/[\\/]/).pop()} next to the file`)
+    } catch (e) {
+      say(`${name}: could not save the frame (${e})`)
+    }
   }
-  // The original file in the user's own browser: full quality, hardware decoding, no conversion.
-  const watchInBrowser = () => vscode.postMessage({ type: 'browser', t: video.currentTime || 0 })
-  const webButton = /** @type {HTMLButtonElement} */ (document.getElementById('web'))
-  webButton.addEventListener('click', () => {
-    video.pause()
-    watchInBrowser()
-  })
-  frameButton.addEventListener('click', saveFrame)
-  pipButton.addEventListener('click', () => void pictureInPicture())
-  popButton.addEventListener('click', popOut)
+  frameButton.addEventListener('click', () => void saveFrame())
   video.addEventListener('loadedmetadata', () => {
     tools.hidden = false
-    // An audio file has no picture to float.
+    // An audio file has no picture to float or save.
     if (!video.videoWidth) pipButton.hidden = frameButton.hidden = true
   })
 
@@ -334,19 +266,19 @@
     if (loopA !== null && loopB !== null && loopB < loopA) [loopA, loopB] = [loopB, loopA]
     if (loopA !== null && loopB !== null && loopB - loopA < 0.2) loopB = null
     if (looping()) {
-      status.textContent = `${name}${loopNote()}`
+      say(`${name}${loopNote()}`)
       video.currentTime = /** @type {number} */ (loopA)
       video.play().catch(() => {})
     } else {
       const missing = loopA === null ? 'A for the start' : 'B for the end'
-      status.textContent = `${name} · loop point at ${clockTenths(/** @type {number} */ (loopA ?? loopB))} · press ${missing}`
+      say(`${name} · loop point at ${clockTenths(/** @type {number} */ (loopA ?? loopB))} · press ${missing}`)
     }
     redrawWave()
   }
   function clearLoop() {
     if (loopA === null && loopB === null) return
     loopA = loopB = null
-    status.textContent = `${name} · A–B loop off`
+    say(`${name} · A–B loop off`)
     redrawWave()
   }
   // timeupdate fires only about four times a second, so the loop end is watched every frame while playing.
@@ -379,11 +311,41 @@
   const setSpeed = (/** @type {number} */ step) => {
     const i = SPEEDS.indexOf(video.playbackRate)
     video.playbackRate = SPEEDS[Math.min(Math.max(0, (i < 0 ? 3 : i) + step), SPEEDS.length - 1)]
-    status.textContent = `${name} · speed ${video.playbackRate}×`
+    say(`${name} · speed ${video.playbackRate}×`)
   }
+  const KEYS = [
+    ['Space / K', 'play, pause'],
+    ['← / →', 'back / forward 5 s'],
+    ['J / L', 'back / forward 10 s'],
+    [', / .', 'one frame back / forward'],
+    ['0 – 9', 'jump to 0 – 90 %'],
+    ['↑ / ↓', 'volume'],
+    ['M', 'mute'],
+    ['[ / ] / \\', 'slower / faster / normal speed'],
+    ['A / B', 'mark the start / end of a part to repeat'],
+    ['Esc', 'stop repeating'],
+    ['R', 'loop the whole file'],
+    ['P', 'picture in picture'],
+    ['S', 'save this frame as a PNG'],
+    ['G', 'phone safe areas (vertical films)'],
+    ['F', 'full screen'],
+    ['?', 'these keys'],
+  ]
+  const help = /** @type {HTMLElement} */ (document.getElementById('help'))
+  help.append(...KEYS.map(([k, what]) => {
+    const row = document.createElement('div')
+    const kbd = document.createElement('kbd')
+    kbd.textContent = k
+    row.append(kbd, ` ${what}`)
+    return row
+  }))
+  const toggleHelp = () => {
+    help.hidden = !help.hidden
+  }
+  const keysButton = /** @type {HTMLButtonElement} */ (document.getElementById('keys'))
+  keysButton.addEventListener('click', toggleHelp)
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (video.hidden && e.key !== 'w') return
     const actions = /** @type {Record<string, () => void>} */ ({
       ' ': () => (video.paused ? video.play().catch(() => {}) : video.pause()),
       k: () => (video.paused ? video.play().catch(() => {}) : video.pause()),
@@ -403,13 +365,12 @@
       '\\': () => { video.playbackRate = 1; setSpeed(0) },
       a: () => markLoop('a'),
       b: () => markLoop('b'),
-      Escape: clearLoop,
-      r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
+      Escape: () => (help.hidden ? clearLoop() : toggleHelp()),
+      r: () => { video.loop = !video.loop; say(`${name} · loop ${video.loop ? 'on' : 'off'}`) },
       p: () => void pictureInPicture(),
-      o: popOut,
-      w: () => { video.pause(); watchInBrowser() },
-      s: saveFrame,
+      s: () => void saveFrame(),
       g: cycleZones,
+      '?': toggleHelp,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
     })
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1
@@ -419,26 +380,14 @@
     act()
   })
 
-  window.addEventListener('message', (event) => {
-    const m = event.data
-    if (m.type === 'waveform' && Array.isArray(m.peaks) && m.peaks.length) {
-      peaks = m.peaks
+  // The waveform is read from the original file on the machine that holds it; long files take a moment.
+  fetch('peaks')
+    .then((r) => r.json())
+    .then((/** @type {{ peaks: number[] }} */ d) => {
+      if (!Array.isArray(d.peaks) || !d.peaks.length) return
+      peaks = d.peaks
       wave.hidden = false
       drawWave()
-    }
-    if (m.type === 'info') {
-      const info = /** @type {HTMLElement} */ (document.getElementById('info'))
-      info.textContent = m.text
-      info.hidden = !m.text
-    }
-    if (m.type === 'progress') status.textContent = `${name}: making a copy with sound… ${m.pct}%`
-    if (m.type === 'ready') {
-      sources = m.sources
-      index = -1
-      triedBlob = false
-      resumeAt = typeof m.resumeAt === 'number' ? m.resumeAt : 0
-      next()
-    }
-    if (m.type === 'error') say(`${name}: could not make a copy with sound: ${m.text}`)
-  })
+    })
+    .catch(() => {})
 })()
