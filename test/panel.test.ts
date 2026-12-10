@@ -110,4 +110,28 @@ describe('side panel', () => {
     const last = states[states.length - 1]
     expect(last.history.map((h: { thumb: string }) => h.thumb)).toEqual(['https://webview/cache/a.mp4.thumb.jpg', ''])
   })
+
+  it('picks up the most recent film when it opens empty, without reordering Recent', async () => {
+    const opened: string[] = []
+    const film = __filename // a file that exists
+    const { p, played } = provider([{ file: film, at: 1, t: 3, duration: 10 }])
+    ;(p as unknown as { deps: { history: { opened: (f: string) => Promise<void> } } }).deps.history.opened = async (f) => void opened.push(f)
+    const { view, send } = fakeView()
+    await p.resolveWebviewView(view as never)
+    await send({ type: 'ready' })
+    await settle()
+    await send({ type: 'ready' })
+    await settle()
+    expect(played).toEqual([film])
+    expect(opened).toEqual([])
+  })
+
+  it('stays empty when the most recent film is gone', async () => {
+    const { p, played } = provider([{ file: '/gone/film.mp4', at: 1, t: 3, duration: 10 }])
+    const { view, send } = fakeView()
+    await p.resolveWebviewView(view as never)
+    await send({ type: 'ready' })
+    await settle()
+    expect(played).toEqual([])
+  })
 })

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { History } from './history'
 
@@ -54,10 +55,12 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       if (m.type === 'ready') {
         this.refresh()
         // Load a player only into the empty page: answering every «ready» reloaded the player forever.
-        const next = this.pending ?? this.current
+        // An empty panel picks up the most recent film, paused where it was left.
+        const asked = this.pending ?? this.current
+        const next = asked ?? this.deps.history.list()[0]?.file
         const note = this.pendingNote
         this.pending = this.pendingNote = undefined
-        if (next && next !== this.loaded) void this.play(next, note)
+        if (next && next !== this.loaded) void this.play(next, note, !asked)
       }
       if (m.type === 'play' && file) void this.play(file)
       if (m.type === 'browser' && file) void this.deps.openInBrowser(file)
@@ -70,8 +73,10 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   }
 
   /** Plays `file` in the panel, showing the panel first; `note` is shown on the player once. */
-  async play(file: string, note?: string): Promise<void> {
-    await this.deps.history.opened(file)
+  async play(file: string, note?: string, quiet = false): Promise<void> {
+    // Picking up the last film by itself neither reorders Recent nor complains if the file is gone.
+    if (quiet && !fs.existsSync(file)) return
+    if (!quiet) await this.deps.history.opened(file)
     if (!this.view) {
       this.pending = file
       this.pendingNote = note
@@ -88,7 +93,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       this.deps.log(`side panel: playing ${path.basename(file)}`)
     } catch (e) {
       this.deps.log(`side panel: cannot play ${file}: ${String(e)}`)
-      void vscode.window.showErrorMessage(`Play with Sound: cannot play ${path.basename(file)} (${e instanceof Error ? e.message : String(e)}).`)
+      if (!quiet) void vscode.window.showErrorMessage(`Play with Sound: cannot play ${path.basename(file)} (${e instanceof Error ? e.message : String(e)}).`)
     }
     this.refresh()
   }
@@ -173,11 +178,12 @@ function page(player: string | undefined, cspSource: string): string {
                         color: var(--vscode-descriptionForeground); }
   .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--vscode-progressBar-background); }
   .text { min-width: 0; flex: 1; }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { display: flex; min-width: 0; white-space: nowrap; }
+  .name .head { overflow: hidden; text-overflow: ellipsis; }
+  .name .tail { flex: none; }
   .meta { font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .acts { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 2px; padding-left: 8px;
-          background: inherit; }
-  li:hover .acts { display: flex; background: var(--vscode-list-hoverBackground); }
+  .acts { flex: none; display: none; gap: 2px; }
+  li:hover .acts, li:focus-within .acts { display: flex; }
   .acts button { width: 24px; height: 22px; padding: 0; border: none; border-radius: 4px; background: transparent;
                  color: var(--vscode-icon-foreground, inherit); font: inherit; cursor: pointer; }
   .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
@@ -207,7 +213,12 @@ function page(player: string | undefined, cspSource: string): string {
       else if (SOUND.test(h.file)) thumb.classList.add('sound')
       if (h.duration) { const bar = document.createElement('div'); bar.className = 'bar'; bar.style.width = (Math.min(1, h.t / h.duration) * 100).toFixed(1) + '%'; thumb.append(bar) }
       const text = document.createElement('div'); text.className = 'text'
-      const name = document.createElement('div'); name.className = 'name'; name.textContent = h.name
+      // Long names lose their middle, never their end: «…-C.mp4» and «…-C.webm» stay apart.
+      const name = document.createElement('div'); name.className = 'name'
+      const cut = Math.max(0, h.name.length - 12)
+      const head = document.createElement('span'); head.className = 'head'; head.textContent = h.name.slice(0, cut)
+      const tail = document.createElement('span'); tail.className = 'tail'; tail.textContent = h.name.slice(cut)
+      name.append(head, tail)
       const meta = document.createElement('div'); meta.className = 'meta'
       meta.textContent = (h.duration ? clock(h.t) + ' / ' + clock(h.duration) + ' · ' : '') + ago(h.at, m.now) + ' · ' + h.dir
       text.append(name, meta)
