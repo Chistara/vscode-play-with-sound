@@ -9,7 +9,21 @@
   const say = (/** @type {string} */ text) => {
     status.textContent = text
   }
-  const post = (/** @type {string} */ route) => fetch(route, { method: 'POST' })
+  // Served by the loopback server (a browser), or inside a VS Code webview that loads the media as
+  // its own resources and reaches the server's routes at an absolute address.
+  const API = document.body.dataset.api || ''
+  const MEDIA = document.body.dataset.media || 'media'
+  const COPY = document.body.dataset.copy || ''
+  const api = (/** @type {string} */ route, /** @type {RequestInit} */ init = {}) => fetch(API + route, init)
+  const post = (/** @type {string} */ route) => api(route, { method: 'POST' })
+  /** Tells the extension's log what the player did (the user's VS Code is not visible to it). */
+  const tell = (/** @type {string} */ m) => {
+    post(`report?m=${encodeURIComponent(m)}`).catch(() => {})
+  }
+  tell(`loaded in ${document.body.dataset.inside === '1' ? 'VS Code' : 'a browser'} · ${navigator.userAgent.replace(/^.*?\) /, '')}`)
+  for (const ev of ['loadedmetadata', 'canplay', 'playing', 'waiting', 'stalled', 'ended']) {
+    video.addEventListener(ev, () => tell(`${ev} at ${video.currentTime.toFixed(1)} s · src ${video.currentSrc.split('/').pop()} · ready ${video.readyState} · net ${video.networkState}`))
+  }
 
   let resumeAt = 0
   let note = ''
@@ -17,9 +31,12 @@
 
   video.addEventListener('error', () => {
     const code = video.error ? video.error.code : 0
+    tell(`error ${code} (${video.error ? video.error.message : ''}) on ${video.currentSrc.split('/').pop()}`)
     // The original did not decode after all: fall back to the copy.
     if (!usingCopy && (code === 3 || code === 4)) return void useCopy()
-    say(code === 4
+    say(inside
+      ? `${name}: VS Code could not play this (code ${code}). Press ↗ (W) to watch the original in your browser.`
+      : code === 4
       ? `${name}: this browser cannot decode this file (code 4). Try Safari or Chrome; .avi and some .mkv files play in neither.`
       : `${name}: the file could not be loaded (code ${code}). Is VS Code still open?`)
   })
@@ -33,7 +50,7 @@
   })
 
   // Inside VS Code (the page in an editor tab) or in the user's own browser.
-  const inside = new URLSearchParams(location.search).get('in') === 'vscode'
+  const inside = document.body.dataset.inside === '1' || new URLSearchParams(location.search).get('in') === 'vscode'
 
   // Can this player decode the original? Browsers can (H.264, AAC, HEVC); some VS Code builds
   // decode only VP8 and Vorbis. Codec names are ffprobe's.
@@ -70,20 +87,37 @@
     if (usingCopy) return
     usingCopy = true
     try {
-      const first = await (await fetch('copy-status?wait=0')).json()
+      const first = await (await api('copy-status?wait=0')).json()
+      if (COPY) {
+        // A VS Code webview plays the finished copy as its own resource: the route proven to work
+        // in every build. Short films are ready in seconds; reopening is instant.
+        tell(`copy ${first.ready ? 'finished' : 'being made'} (webview)`)
+        let progress = first.progress
+        while (!first.ready) {
+          say(`${name} · making a copy VS Code can play… ${Math.round(progress * 100)}%`)
+          const d = await (await api('copy-status')).json()
+          progress = d.progress
+          if (d.ready) break
+        }
+        video.src = COPY
+        video.play().catch((e) => tell(`play() refused: ${e}`))
+        return
+      }
       video.src = 'copy'
-      video.play().catch(() => {})
+      video.play().catch((e) => tell(`play() refused: ${e}`))
+      tell(`copy ${first.ready ? 'finished' : 'being written'}`)
       if (first.ready) return
       pendingResume = resumeAt
       resumeAt = 0
       for (;;) {
         say(`${name} · converting for this player, ${Math.round(first.progress * 100)}% · playing as it converts`)
-        const d = await (await fetch('copy-status')).json()
+        const d = await (await api('copy-status')).json()
         first.progress = d.progress
         if (d.ready) break
       }
       const t = video.currentTime
       const playing = !video.paused
+      tell(`copy finished; switching at ${t.toFixed(1)} s`)
       video.src = 'copy?final'
       video.addEventListener('loadedmetadata', () => {
         video.currentTime = pendingResume > t && t < 1 ? pendingResume : t
@@ -96,18 +130,20 @@
   }
 
   // What the file is, where it was left, and which source to play.
-  fetch('info')
+  api('info')
     .then((r) => r.json())
     .then((/** @type {{ info: string, resumeAt: number, videoCodec: string | null, audioCodec: string | null }} */ d) => {
       const info = /** @type {HTMLElement} */ (document.getElementById('info'))
       info.textContent = d.info
       info.hidden = !d.info
       resumeAt = d.resumeAt || 0
-      if (playsOriginal(d)) video.src = 'media'
+      const original = playsOriginal(d)
+      tell(`codecs ${d.videoCodec}/${d.audioCodec} · plays the original: ${original} · vp8 ${can(VIDEO.vp8)} vorbis ${can(AUDIO.vorbis)} h264 ${can(VIDEO.h264)} aac ${can(AUDIO.aac)}`)
+      if (original) video.src = MEDIA
       else void useCopy()
     })
     .catch(() => {
-      video.src = 'media'
+      video.src = MEDIA
     })
   function resume() {
     if (resumeAt > 0 && resumeAt < video.duration) {
@@ -465,7 +501,7 @@
   })
 
   // The waveform is read from the original file on the machine that holds it; long files take a moment.
-  fetch('peaks')
+  api('peaks')
     .then((r) => r.json())
     .then((/** @type {{ peaks: number[] }} */ d) => {
       if (!Array.isArray(d.peaks) || !d.peaks.length) return

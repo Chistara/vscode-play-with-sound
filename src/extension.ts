@@ -2,8 +2,8 @@ import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { COPY_DIR, type Copy, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
-import { PlayerServer } from './server'
+import { COPY_DIR, type Copy, copyPath, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
+import { PlayerServer, pageHtml } from './server'
 import { Positions } from './positions'
 import { History } from './history'
 import { PanelProvider } from './panel'
@@ -15,6 +15,7 @@ let server: PlayerServer
 let positions: Positions
 let history: History
 let sidePanel: PanelProvider
+let extensionUri: vscode.Uri
 
 function config() {
   const c = vscode.workspace.getConfiguration('playWithSound')
@@ -68,6 +69,7 @@ async function playerUrl(file: string): Promise<string> {
         const d = await details
         return d?.audioCodec && d.duration > 0 ? waveform(file, d.duration, 1200, c.ffmpegPath) : []
       },
+      report: (line) => log.appendLine(`${path.basename(file)}: page: ${line}`),
       seen: (what) => log.appendLine(`${path.basename(file)}: the browser ${what === 'page' ? 'loaded the player' : 'is reading the file'}`),
       resumeAt: () => positions.get(key) ?? 0,
       position: (t, duration) => {
@@ -113,6 +115,30 @@ async function announceFrame(out: string): Promise<void> {
   const choice = await vscode.window.showInformationMessage(`Saved frame: ${path.basename(out)}`, 'Open', 'Reveal')
   if (choice === 'Open') await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(out), { preview: false })
   if (choice === 'Reveal') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(out))
+}
+
+/** Resource roots a webview needs to play `file` and its copy. */
+export function playerRoots(file: string): vscode.Uri[] {
+  return [vscode.Uri.joinPath(extensionUri, 'media'), vscode.Uri.file(COPY_DIR), vscode.Uri.file(path.dirname(file))]
+}
+
+/**
+ * The player page as a VS Code webview: the original and the copy load as the webview's own
+ * resources (the one route every VS Code build plays), the script and style from the extension,
+ * and the server's routes (details, waveform, frames, position) at their forwarded address.
+ */
+export async function webviewPlayer(webview: vscode.Webview, file: string): Promise<string> {
+  const api = await playerUrl(file)
+  const asset = (n: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', n)).toString()
+  return pageHtml(path.basename(file), {
+    api,
+    inside: true,
+    media: webview.asWebviewUri(vscode.Uri.file(file)).toString(),
+    copy: webview.asWebviewUri(vscode.Uri.file(copyPath(file))).toString(),
+    script: asset('player.js'),
+    style: asset('player.css'),
+    csp: `default-src 'none'; media-src ${webview.cspSource} blob:; script-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; connect-src ${new URL(api).origin}; img-src ${webview.cspSource} data:`,
+  })
 }
 
 /** Files to open in an editor tab even when media opens in the side panel (from the panel's ⧉). */
@@ -169,7 +195,8 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     void history.opened(file).then(() => sidePanel.refresh())
     if (config().playIn === 'vscode' || forced) {
       try {
-        panel.webview.html = framed(name, (await playerUrl(file)) + '?in=vscode')
+        panel.webview.options = { enableScripts: true, localResourceRoots: playerRoots(file) }
+        panel.webview.html = await webviewPlayer(panel.webview, file)
       } catch (e) {
         log.appendLine(`player unavailable for ${name}: ${String(e)}`)
         panel.webview.html = card(name)
@@ -188,30 +215,6 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       post({ type: 'state', opened: false })
     }
   }
-}
-
-/** The player page in a frame filling the tab; keys go to it once it has focus. */
-function framed(name: string, url: string): string {
-  const nonce = randomBytes(16).toString('hex')
-  const origin = new URL(url).origin
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-  const csp = `default-src 'none'; frame-src ${origin}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<style nonce="${nonce}">html, body, iframe { margin: 0; padding: 0; border: 0; width: 100%; height: 100%; overflow: hidden; display: block; }</style>
-</head>
-<body>
-<iframe id="player" src="${esc(url)}" title="${esc(name)}" allow="autoplay; fullscreen; picture-in-picture"></iframe>
-<script nonce="${nonce}">
-  const frame = document.getElementById('player')
-  frame.addEventListener('load', () => frame.focus())
-  window.addEventListener('focus', () => frame.focus())
-</script>
-</body>
-</html>`
 }
 
 function card(name: string): string {
@@ -264,13 +267,15 @@ function card(name: string): string {
 
 export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel('Play with Sound')
+  extensionUri = context.extensionUri
   server = new PlayerServer(vscode.Uri.joinPath(context.extensionUri, 'media').fsPath)
   positions = new Positions(context.globalState)
   history = new History(context.globalState)
   sidePanel = new PanelProvider({
     history,
     playerUrl,
-    origin: async () => (await vscode.env.asExternalUri(vscode.Uri.parse(await server.origin()))).toString(true),
+    webviewPlayer,
+    roots: playerRoots,
     openInBrowser: (file) => openInBrowser(file),
     openInEditor: async (file) => {
       forceTab.add(file)

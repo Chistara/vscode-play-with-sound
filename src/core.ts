@@ -245,6 +245,13 @@ export const COPY_DIR = path.join(os.homedir(), '.cache', 'play-with-sound')
 
 const copies = new Map<string, Copy>()
 
+/** Where the VS Code copy of `file` lives (whether or not it exists yet). */
+export function copyPath(file: string, dir = COPY_DIR): string {
+  const stat = fs.statSync(file)
+  const key = createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
+  return path.join(dir, `${key}.vp8.webm`)
+}
+
 /**
  * Starts (or joins) the VS Code copy of `file`. Copies are keyed on path, size and modification
  * time, so an edited file gets a fresh one; a finished copy is reused at once.
@@ -255,9 +262,7 @@ export function startCopy(
   opts: { ffmpegPath?: string; slice?: string; dir?: string } = {},
 ): Copy {
   const { ffmpegPath = 'ffmpeg', slice = '', dir = COPY_DIR } = opts
-  const stat = fs.statSync(file)
-  const key = createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
-  const final = path.join(dir, `${key}.vp8.webm`)
+  const final = copyPath(file, dir)
   const known = copies.get(final)
   if (known) return known
   if (fs.existsSync(final)) {

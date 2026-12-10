@@ -7,8 +7,10 @@ export interface PanelDeps {
   history: History
   /** The player page for a file, reachable from the user's machine. */
   playerUrl(file: string): Promise<string>
-  /** The server's origin as the user's machine reaches it. */
-  origin(): Promise<string>
+  /** The player page for `file` as this webview's HTML. */
+  webviewPlayer(webview: vscode.Webview, file: string): Promise<string>
+  /** The resource roots that page needs. */
+  roots(file: string): vscode.Uri[]
   openInBrowser(file: string): Promise<boolean>
   openInEditor(file: string): Promise<void>
   log(line: string): void
@@ -29,13 +31,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
     this.view = view
     view.webview.options = { enableScripts: true, localResourceRoots: [] }
-    let origin = ''
-    try {
-      origin = new URL(await this.deps.origin()).origin
-    } catch (e) {
-      this.deps.log(`side panel: no player server (${String(e)})`)
-    }
-    view.webview.html = html(origin)
+    view.webview.html = page(undefined)
     view.onDidDispose(() => {
       this.view = undefined
     })
@@ -83,8 +79,9 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     this.view.show(true)
     this.current = file
     try {
-      const url = (await this.deps.playerUrl(file)) + '?in=vscode'
-      void this.view.webview.postMessage({ type: 'player', url, file, name: path.basename(file) })
+      const webview = this.view.webview
+      webview.options = { enableScripts: true, localResourceRoots: this.deps.roots(file) }
+      webview.html = page(await this.deps.webviewPlayer(webview, file))
       this.deps.log(`side panel: playing ${path.basename(file)}`)
     } catch (e) {
       this.deps.log(`side panel: cannot play ${file}: ${String(e)}`)
@@ -106,21 +103,30 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   }
 }
 
-function html(origin: string): string {
+/**
+ * The panel: the player for the current file (its own page, run in this webview), then the
+ * history and the options. Without a file, a hint takes the player's place.
+ */
+function page(player: string | undefined): string {
   const nonce = randomBytes(16).toString('hex')
-  const csp = `default-src 'none'; ${origin ? `frame-src ${origin};` : ''} style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
+  const extras = `<section id="panel">
+<div id="bar"><span id="now"></span><button id="toEditor" title="Open in an editor tab"${player ? '' : ' disabled'}>⧉ Tab</button></div>
+<h2><span>History</span><button id="clear" title="Clear the history">Clear</button></h2>
+<ul id="history"></ul>
+<div id="none" hidden>Nothing played yet.</div>
+<h2><span>Open media files in</span></h2>
+<label><input type="radio" name="playIn" value="vscode"> an editor tab</label>
+<label><input type="radio" name="playIn" value="panel"> this side panel</label>
+<label><input type="radio" name="playIn" value="browser"> my browser (original quality)</label>
+<p class="hint">Click the player, then: Space play · ←/→ 5 s · , . one frame · A/B repeat · S save frame · W original in browser · ? all keys.
+Drag this view to the right-hand side bar to keep it beside your editor.</p>
+</section>
 <style nonce="${nonce}">
-  body { margin: 0; padding: 0 0 12px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
-  #stage { position: relative; height: 62vh; min-height: 220px; background: #000; }
-  #stage iframe { border: 0; width: 100%; height: 100%; display: block; }
-  #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
-           padding: 0 16px; color: var(--vscode-descriptionForeground); background: var(--vscode-sideBar-background); line-height: 1.5; }
-  #empty[hidden] { display: none; }
+  body { justify-content: flex-start !important; height: auto !important; min-height: 100%; padding-bottom: 12px; margin: 0;
+         font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
+  video { max-height: 60vh !important; }
+  #empty { padding: 32px 16px; text-align: center; color: var(--vscode-descriptionForeground); line-height: 1.5; }
+  #panel { width: 100%; align-self: stretch; text-align: left; margin-top: 8px; }
   #bar { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }
   #now { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; opacity: 0.85; }
   button { font: inherit; border: none; border-radius: 2px; padding: 2px 8px; cursor: pointer;
@@ -146,36 +152,15 @@ function html(origin: string): string {
   label { display: block; padding: 2px 8px; cursor: pointer; }
   .hint { padding: 6px 8px 0; font-size: 11px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
 </style>
-</head>
-<body>
-<div id="stage">
-  <div id="empty">Pick a file from the history below,<br>or right-click a media file → <b>Play in Side Panel</b>.</div>
-</div>
-<div id="bar">
-  <span id="now"></span>
-  <button id="toEditor" title="Open in an editor tab" disabled>⧉</button>
-  <button id="toBrowser" title="The original in your browser, full quality" disabled>↗</button>
-</div>
-<h2><span>History</span><button id="clear" title="Clear the history">Clear</button></h2>
-<ul id="history"></ul>
-<div id="none" hidden>Nothing played yet.</div>
-<h2><span>Open media files in</span></h2>
-<label><input type="radio" name="playIn" value="vscode"> an editor tab</label>
-<label><input type="radio" name="playIn" value="panel"> this side panel</label>
-<label><input type="radio" name="playIn" value="browser"> my browser (original quality)</label>
-<p class="hint">Keys work once the player has focus: Space play · ←/→ 5 s · , . one frame · A/B repeat · S save frame · ? all keys.
-Drag this view to the right-hand side bar to keep it next to your editor.</p>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi()
-  const stage = document.getElementById('stage')
-  const empty = document.getElementById('empty')
   const list = document.getElementById('history')
   let current = null
   const clock = (t) => { t = Math.round(t || 0); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s }
   const ago = (ms, now) => { const s = (now - ms) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min ago' : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' d ago' }
   const send = (type, extra) => vscode.postMessage(Object.assign({ type }, extra))
-  document.getElementById('toEditor').onclick = () => current && send('editor', { file: current })
-  document.getElementById('toBrowser').onclick = () => current && send('browser', { file: current })
+  const toEditor = document.getElementById('toEditor')
+  if (toEditor) toEditor.onclick = () => current && send('editor', { file: current })
   document.getElementById('clear').onclick = () => send('clear')
   for (const r of document.querySelectorAll('input[name=playIn]')) r.onchange = () => send('playIn', { value: r.value })
   function button(label, title, fn) {
@@ -185,17 +170,6 @@ Drag this view to the right-hand side bar to keep it next to your editor.</p>
   }
   window.addEventListener('message', (e) => {
     const m = e.data
-    if (m.type === 'player') {
-      current = m.file
-      let frame = stage.querySelector('iframe')
-      if (!frame) { frame = document.createElement('iframe'); frame.allow = 'autoplay; fullscreen; picture-in-picture'; stage.appendChild(frame) }
-      frame.title = m.name
-      frame.src = m.url
-      frame.addEventListener('load', () => frame.focus(), { once: true })
-      empty.hidden = true
-      document.getElementById('now').textContent = m.name
-      document.getElementById('toEditor').disabled = document.getElementById('toBrowser').disabled = false
-    }
     if (m.type === 'state') {
       current = m.current || current
       for (const r of document.querySelectorAll('input[name=playIn]')) r.checked = r.value === m.playIn
@@ -221,7 +195,19 @@ Drag this view to the right-hand side bar to keep it next to your editor.</p>
     }
   })
   send('ready')
-</script>
+</script>`
+  if (player) {
+    return player
+      .replace(/script-src ([^;]+);/, `script-src $1 'nonce-${nonce}';`)
+      .replace('</body>', `${extras}\n</body>`)
+  }
+  const csp = `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"></head>
+<body>
+<div id="empty">Pick a file from the history below,<br>or right-click a media file → <b>Play in Side Panel</b>.</div>
+${extras}
 </body>
 </html>`
 }

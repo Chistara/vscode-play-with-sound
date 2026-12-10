@@ -70,6 +70,8 @@ export interface Session {
   copy(): Promise<Copy>
   /** Opens the original in the user's own browser, at `t` seconds. */
   browser(t: number): Promise<void>
+  /** A line from the page about what its player did, for the log. */
+  report?(line: string): void
   /** Told once when the browser loads the page and once when it starts reading the file. */
   seen?(what: 'page' | 'media'): void
 }
@@ -77,8 +79,29 @@ export interface Session {
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
-export function pageHtml(name: string): string {
-  const csp = "default-src 'none'; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:"
+/** Where the page gets its parts. Defaults: everything from the loopback server (the browser). */
+export interface PageParts {
+  /** Prefix for the server's routes (info, peaks, frame, …); empty when the page is served by it. */
+  api?: string
+  /** The original file's URL, and the copy's (a VS Code webview loads both as its own resources). */
+  media?: string
+  copy?: string
+  script?: string
+  style?: string
+  csp?: string
+  /** True when the page is a VS Code editor tab or panel. */
+  inside?: boolean
+}
+
+export function pageHtml(name: string, parts: PageParts = {}): string {
+  const csp = parts.csp ?? "default-src 'none'; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:"
+  const data = [
+    `data-name="${escapeHtml(name)}"`,
+    parts.api ? `data-api="${escapeHtml(parts.api)}"` : '',
+    parts.media ? `data-media="${escapeHtml(parts.media)}"` : '',
+    parts.copy ? `data-copy="${escapeHtml(parts.copy)}"` : '',
+    parts.inside ? 'data-inside="1"' : '',
+  ].filter(Boolean).join(' ')
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -86,10 +109,18 @@ export function pageHtml(name: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <title>${escapeHtml(name)} · Play with Sound</title>
-<link rel="stylesheet" href="player.css">
+<link rel="stylesheet" href="${escapeHtml(parts.style ?? 'player.css')}">
 </head>
-<body data-name="${escapeHtml(name)}">
-<div id="stage"><video id="player" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
+<body ${data}>
+${playerBody(name)}
+<script src="${escapeHtml(parts.script ?? 'player.js')}"></script>
+</body>
+</html>`
+}
+
+/** The player's markup, shared by the page and the side panel. */
+export function playerBody(name: string): string {
+  return `<div id="stage"><video id="player" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
 <div id="tools" hidden>
   <button id="pip" type="button" title="Picture in picture: float the film over other windows (P)"><span class="i">⧉</span><span class="l"> Picture in picture</span></button>
   <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)"><span class="i">▣</span><span class="l"> Save frame</span></button>
@@ -100,10 +131,7 @@ export function pageHtml(name: string): string {
 <canvas id="wave" hidden title="Click or drag to seek"></canvas>
 <div id="info" hidden></div>
 <div id="status">${escapeHtml(name)}</div>
-<div id="help" hidden></div>
-<script src="player.js"></script>
-</body>
-</html>`
+<div id="help" hidden></div>`
 }
 
 const MAX_SESSIONS = 200
@@ -165,6 +193,8 @@ export class PlayerServer {
     const [, token = '', route = ''] = url.pathname.split('/')
     const session = this.sessions.get(token)
     res.setHeader('Cache-Control', 'no-store')
+    // A VS Code webview (another origin) calls the routes; the random token is the key.
+    res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     if (!session) return void res.writeHead(404).end()
@@ -216,6 +246,10 @@ export class PlayerServer {
     const t = Number(url.searchParams.get('t'))
     if (route === 'frame' && post && Number.isFinite(t) && t >= 0) {
       return json(res, 200, { saved: await session.saveFrame(t) })
+    }
+    if (route === 'report' && post) {
+      session.report?.((url.searchParams.get('m') ?? '').slice(0, 400))
+      return void res.writeHead(204).end()
     }
     if (route === 'browser' && post && Number.isFinite(t) && t >= 0) {
       await session.browser(t)
