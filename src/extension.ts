@@ -19,6 +19,22 @@ let sidePanel: PanelProvider
 let version = ''
 /** Whether each file's film floats in picture in picture, and when that last changed. */
 const floating = new Map<string, FloatState>()
+/** The editor tabs playing each file, so a film coming back from floating can be shown. */
+const tabs = new Map<string, Set<vscode.WebviewPanel>>()
+
+/** Brings the player of `file` to the front: its editor tab, or the side panel. */
+function showPlayer(file: string, host: string): void {
+  if (host === 'panel') {
+    void vscode.commands.executeCommand(`${PanelProvider.id}.focus`)
+    return
+  }
+  const open = [...(tabs.get(file) ?? [])]
+  try {
+    open[open.length - 1]?.reveal(undefined, false)
+  } catch {
+    // The tab is closing (its page ended the floating film): the side panel takes over.
+  }
+}
 let extensionUri: vscode.Uri
 
 function config() {
@@ -88,9 +104,11 @@ async function playerUrl(file: string): Promise<string> {
       },
       report: (line) => log.appendLine(`${path.basename(file)}: page: ${line}`),
       seen: (what) => log.appendLine(`${path.basename(file)}: the browser ${what === 'page' ? 'loaded the player' : 'is reading the file'}`),
-      pip: (on, t) => {
+      pip: (on, t, playing, host) => {
         floating.set(file, { on, at: Date.now() })
-        log.appendLine(`${path.basename(file)}: picture in picture ${on ? 'on' : 'off'} at ${t.toFixed(1)} s`)
+        log.appendLine(`${path.basename(file)}: picture in picture ${on ? 'on' : 'off'} at ${t.toFixed(1)} s (${host}${on ? '' : playing ? ', back to the player' : ', closed'})`)
+        // «Back to tab» returns the film to its player, which is often hidden: bring it to the front.
+        if (!on && playing) showPlayer(file, host)
       },
       resumeAt: () => positions.get(key) ?? 0,
       position: (t, duration) => {
@@ -148,7 +166,7 @@ export function playerRoots(file: string): vscode.Uri[] {
  * resources (the one route every VS Code build plays), the script and style from the extension,
  * and the server's routes (details, waveform, frames, position) at their forwarded address.
  */
-export async function webviewPlayer(webview: vscode.Webview, file: string, note?: string): Promise<string> {
+export async function webviewPlayer(webview: vscode.Webview, file: string, note?: string, host: 'tab' | 'panel' = 'tab'): Promise<string> {
   const api = await playerUrl(file)
   const stat = fs.statSync(file)
   warmers.get(`${file}\0${stat.size}\0${stat.mtimeMs}`)?.()
@@ -158,6 +176,7 @@ export async function webviewPlayer(webview: vscode.Webview, file: string, note?
     inside: true,
     version,
     note,
+    host,
     media: webview.asWebviewUri(vscode.Uri.file(file)).toString(),
     copyWebm: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'webm'))).toString(),
     copyMp4: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'mp4'))).toString(),
@@ -190,8 +209,13 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     log.appendLine(`open ${file}`)
     panel.webview.options = { enableScripts: true, localResourceRoots: [] }
     let closed = false
+    const mine = tabs.get(file) ?? new Set<vscode.WebviewPanel>()
+    mine.add(panel)
+    tabs.set(file, mine)
     panel.onDidDispose(() => {
       closed = true
+      mine.delete(panel)
+      if (!mine.size) tabs.delete(file)
       // Closing a tab ends its page and the floating film with it; the side panel, which stays
       // open while files close, carries on from the same moment.
       if (floatedWhenClosed(floating.get(file), Date.now())) {
@@ -308,7 +332,7 @@ export function activate(context: vscode.ExtensionContext): void {
   sidePanel = new PanelProvider({
     history,
     playerUrl,
-    webviewPlayer,
+    webviewPlayer: (webview, file, note) => webviewPlayer(webview, file, note, 'panel'),
     roots: playerRoots,
     openInBrowser: (file) => openInBrowser(file),
     openInEditor: async (file) => {

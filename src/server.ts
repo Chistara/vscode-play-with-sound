@@ -74,8 +74,11 @@ export interface Session {
   report?(line: string): void
   /** Told once when the browser loads the page and once when it starts reading the file. */
   seen?(what: 'page' | 'media'): void
-  /** Told when the film starts or stops floating in picture in picture. */
-  pip?(on: boolean, t: number): void
+  /**
+   * Told when the film starts or stops floating in picture in picture: whether it still plays
+   * (the user chose «back to tab») and which player it floated from (`tab`, `panel` or `browser`).
+   */
+  pip?(on: boolean, t: number, playing: boolean, host: string): void
 }
 
 const escapeHtml = (s: string) =>
@@ -98,6 +101,8 @@ export interface PageParts {
   version?: string
   /** A line the page shows once it has loaded. */
   note?: string
+  /** Which VS Code player shows the page: an editor `tab` or the side `panel`. */
+  host?: 'tab' | 'panel'
 }
 
 export function pageHtml(name: string, parts: PageParts = {}): string {
@@ -111,6 +116,7 @@ export function pageHtml(name: string, parts: PageParts = {}): string {
     parts.inside ? 'data-inside="1"' : '',
     parts.version ? `data-version="${escapeHtml(parts.version)}"` : '',
     parts.note ? `data-note="${escapeHtml(parts.note)}"` : '',
+    parts.host ? `data-host="${parts.host}"` : '',
   ].filter(Boolean).join(' ')
   return `<!DOCTYPE html>
 <html lang="en">
@@ -294,7 +300,13 @@ export class PlayerServer {
       return void res.writeHead(204).end()
     }
     if (route === 'pip' && post) {
-      session.pip?.(url.searchParams.get('on') === '1', Number.isFinite(t) && t >= 0 ? t : 0)
+      const host = url.searchParams.get('host') ?? ''
+      session.pip?.(
+        url.searchParams.get('on') === '1',
+        Number.isFinite(t) && t >= 0 ? t : 0,
+        url.searchParams.get('playing') === '1',
+        ['tab', 'panel', 'browser'].includes(host) ? host : 'browser',
+      )
       return void res.writeHead(204).end()
     }
     if (route === 'browser' && post && Number.isFinite(t) && t >= 0) {

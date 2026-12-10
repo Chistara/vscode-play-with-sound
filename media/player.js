@@ -330,14 +330,21 @@
   }
   pipButton.addEventListener('click', () => void pictureInPicture())
   // The extension hands a film that floats from an editor tab to the side panel when the tab closes.
-  const pipState = (/** @type {boolean} */ on) => post(`pip?on=${on ? 1 : 0}&t=${video.currentTime.toFixed(2)}`).catch(() => {})
+  const host = document.body.dataset.host || 'browser'
+  const pipState = (/** @type {boolean} */ on) =>
+    post(`pip?on=${on ? 1 : 0}&t=${video.currentTime.toFixed(2)}&playing=${video.paused ? 0 : 1}&host=${host}`).catch(() => {})
   video.addEventListener('enterpictureinpicture', () => {
     tell('picture in picture: on')
     pipState(true)
   })
   video.addEventListener('leavepictureinpicture', () => {
-    tell('picture in picture: off')
+    tell(`picture in picture: off, ${video.paused ? 'paused' : 'still playing'}`)
+    // Still playing means «back to tab»: the extension brings this player to the front. The film
+    // can come back undrawn after floating, so it is laid out again.
     pipState(false)
+    video.style.display = 'none'
+    void video.offsetHeight
+    video.style.display = ''
   })
 
   // Full screen: the page, so the bar stays; it fades when the pointer rests.
