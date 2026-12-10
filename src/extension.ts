@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
-import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache } from './core'
+import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache, saveFrame } from './core'
 import { FileStreamServer } from './stream'
 import { Positions } from './positions'
 import * as fs from 'node:fs'
@@ -28,6 +28,7 @@ type FromPage =
   | { type: 'log'; text: string }
   | { type: 'popOut' }
   | { type: 'position'; t: number; duration: number }
+  | { type: 'saveFrame'; t: number }
 
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(private readonly extensionUri: vscode.Uri) {}
@@ -51,6 +52,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
       if (m.type === 'popOut') void popOut(panel)
       if (m.type === 'position') void positions.set(positionKey, m.t, m.duration)
+      if (m.type === 'saveFrame') void saveFrameOf(file, m.t)
     })
     // The forwarded origin of the loopback stream is known before any file is registered, so the
     // page's Content Security Policy can name exactly it.
@@ -92,6 +94,19 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       log.appendLine(`error ${name}: ${e instanceof Error ? e.stack : text}`)
       post({ type: 'error', text })
     }
+  }
+}
+
+async function saveFrameOf(file: string, t: number): Promise<void> {
+  try {
+    const out = await saveFrame(file, t, undefined, config().ffmpegPath)
+    log.appendLine(`frame saved ${out}`)
+    const choice = await vscode.window.showInformationMessage(`Saved frame: ${path.basename(out)}`, 'Open', 'Reveal')
+    if (choice === 'Open') await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(out), { preview: false })
+    if (choice === 'Reveal') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(out))
+  } catch (e) {
+    log.appendLine(`frame failed: ${String(e)}`)
+    void vscode.window.showErrorMessage(`Play with Sound: could not save the frame: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
@@ -147,6 +162,7 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
 <div id="tools" hidden>
   <button id="pip" type="button" title="Picture in picture (P)">⧉ Picture in picture</button>
   <button id="pop" type="button" title="Floating window, always on top (O)">⇱ Floating window</button>
+  <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)">▣ Save frame</button>
 </div>
 <div id="info" hidden></div>
 <div id="status">${esc(name)}: preparing…</div>

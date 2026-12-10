@@ -17,6 +17,8 @@ All notable changes to this project are documented here. The format follows
   sample rate and channels, length, size and bit rate, or that it has no sound track.
 - Files resume where you left them (not in the first or last 5 seconds); a changed file starts from the beginning.
   The last 200 files are remembered.
+- *Save frame* (<kbd>S</kbd>) writes the current frame of the original file as a full-resolution PNG next to it,
+  named by its time (`film.frame-00-12.346.png`).
 
 ## [1.3.0] - 2026-12-10
 

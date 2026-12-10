@@ -135,12 +135,19 @@
       popOut()
     }
   }
+  const frameButton = /** @type {HTMLButtonElement} */ (document.getElementById('frame'))
+  const saveFrame = () => {
+    if (!video.videoWidth) return
+    video.pause()
+    vscode.postMessage({ type: 'saveFrame', t: video.currentTime })
+  }
+  frameButton.addEventListener('click', saveFrame)
   pipButton.addEventListener('click', () => void pictureInPicture())
   popButton.addEventListener('click', popOut)
   video.addEventListener('loadedmetadata', () => {
     tools.hidden = false
     // An audio file has no picture to float.
-    if (!video.videoWidth) pipButton.hidden = true
+    if (!video.videoWidth) pipButton.hidden = frameButton.hidden = true
   })
 
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
@@ -176,6 +183,7 @@
       r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
       p: () => void pictureInPicture(),
       o: popOut,
+      s: saveFrame,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
     })
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1

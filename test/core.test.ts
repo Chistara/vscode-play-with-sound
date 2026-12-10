@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, parseRate, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
+import { cacheKey, detailsFromProbe, ffmpegArgs, formatDetails, frameFileName, parseRate, saveFrame, parseProgress, playableCopy, playsNatively, probe, pruneCache, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -112,6 +112,26 @@ describe('pruneCache', () => {
   })
   it('ignores a missing folder', () => {
     expect(pruneCache(path.join(os.tmpdir(), 'pws-does-not-exist'))).toEqual([])
+  })
+})
+
+describe('frameFileName', () => {
+  it('names the frame by its time, next to the file', () => {
+    const dir = path.join(path.sep, 'films')
+    expect(frameFileName(path.join(dir, 'custody.mp4'), 12.3456)).toBe(path.join(dir, 'custody.frame-00-12.346.png'))
+    expect(frameFileName(path.join(dir, 'a.b.mov'), 754.5)).toBe(path.join(dir, 'a.b.frame-12-34.500.png'))
+  })
+})
+
+describe.skipIf(!hasFfmpeg())('saveFrame (needs ffmpeg)', () => {
+  it('writes the frame at full resolution', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'film.mp4')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x568:rate=10:duration=2', '-c:v', 'libx264', src])
+    const out = await saveFrame(src, 1.2)
+    expect(out).toBe(path.join(dir, 'film.frame-00-01.200.png'))
+    const size = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out]).toString().trim()
+    expect(size).toBe('320,568')
   })
 })
 

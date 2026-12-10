@@ -29,6 +29,8 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
   window, and keep watching while you work.
 - **Shows what the file is.** A strip under the player gives the original's resolution, frame rate, codecs, sample
   rate, length, size and bit rate, and says plainly when a film has no sound track.
+- **Saves any frame.** Press <kbd>S</kbd> for a full-resolution PNG of the exact frame, taken from the original file
+  rather than the converted copy.
 - **Resumes where you stopped.** Reopen a long recording and it continues from where you left it.
 - **Keeps its cache small.** Copies unused for 7 days, or past 3 GB, are removed. Both limits are settings.
 - **Is private.** Nothing leaves your machine: there is no network access, telemetry or upload.
@@ -77,6 +79,7 @@ Files VS Code can already play (`.webm`, `.mp3`, `.wav`, …) work without ffmpe
 | <kbd>F</kbd> | Full screen |
 | <kbd>P</kbd> | Picture in picture |
 | <kbd>O</kbd> | Floating window, always on top |
+| <kbd>S</kbd> | Save this frame as a PNG |
 
 ## Settings
 

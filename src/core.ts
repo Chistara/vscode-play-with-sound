@@ -295,3 +295,21 @@ export function pruneCache(
   }
   return removed
 }
+
+/** The file name for a frame of `file` at `t` seconds: «film.frame-00-12.345.png» next to the file. */
+export function frameFileName(file: string, t: number): string {
+  const ms = Math.max(0, Math.round(t * 1000))
+  const m = Math.floor(ms / 60000)
+  const s = ((ms % 60000) / 1000).toFixed(3).padStart(6, '0')
+  return path.join(path.dirname(file), `${path.parse(file).name}.frame-${String(m).padStart(2, '0')}-${s}.png`)
+}
+
+/**
+ * Writes the frame at `t` seconds of the ORIGINAL file as a PNG, at its full resolution, and
+ * returns the path. Input seeking with re-encoding is frame-accurate in ffmpeg.
+ */
+export async function saveFrame(file: string, t: number, out = frameFileName(file, t), ffmpegPath = 'ffmpeg'): Promise<string> {
+  await execFileAsync(ffmpegPath, ['-nostdin', '-v', 'error', '-y', '-ss', t.toFixed(3), '-i', file, '-frames:v', '1', '-update', '1', out])
+  if (!fs.existsSync(out)) throw new Error('ffmpeg wrote no frame (past the end of the film?)')
+  return out
+}
