@@ -2,7 +2,7 @@ import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { COPY_DIR, type Copy, copyPath, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
+import { COPY_DIR, type Copy, copyPath, describe, formatDetails, pruneCopies, saveFrame, startCopy, thumbnail, waveform } from './core'
 import { PlayerServer, pageHtml } from './server'
 import { Positions } from './positions'
 import { floatedWhenClosed, type FloatState } from './floating'
@@ -306,6 +306,8 @@ export function activate(context: vscode.ExtensionContext): void {
       forceTab.add(file)
       await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEW_TYPE)
     },
+    thumbnail: (file) => thumbnail(file, { ffmpegPath: config().ffmpegPath }),
+    thumbRoot: vscode.Uri.file(COPY_DIR),
     log: (line) => log.appendLine(line),
   })
   try {
@@ -342,7 +344,23 @@ export function activate(context: vscode.ExtensionContext): void {
       const t = target(uri)
       if (t) void sidePanel.play(t.fsPath)
     }),
+    vscode.commands.registerCommand('playWithSound.panelToEditor', () => sidePanel.toEditor()),
+    vscode.commands.registerCommand('playWithSound.clearHistory', () => sidePanel.clear()),
+    vscode.commands.registerCommand('playWithSound.chooseWhere', chooseWhere),
   )
+}
+
+/** Where media files open: a short pick of the three places, saved as playWithSound.playIn. */
+async function chooseWhere(): Promise<void> {
+  const now = config().playIn
+  const items: (vscode.QuickPickItem & { value: 'vscode' | 'panel' | 'browser' })[] = [
+    { value: 'vscode', label: 'An editor tab', detail: 'Plays inside VS Code, like any file.' },
+    { value: 'panel', label: 'The side panel', detail: 'Plays beside your work and keeps playing while you switch and close files.' },
+    { value: 'browser', label: 'My browser', detail: 'The original file at full quality, decoded by your computer.' },
+  ]
+  for (const i of items) i.description = i.value === now ? 'current' : undefined
+  const pick = await vscode.window.showQuickPick(items, { title: 'Open media files in', placeHolder: 'Where should media files open?' })
+  if (pick) await vscode.workspace.getConfiguration('playWithSound').update('playIn', pick.value, vscode.ConfigurationTarget.Global)
 }
 
 export function deactivate(): void {

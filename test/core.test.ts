@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PeakMeter, copyArgs, detailsFromProbe, encoderThreads, formatDetails, frameFileName, parseProgress, parseRate, pruneCopies, saveFrame, startCopy, waveform, wrapCommand } from '../src/core'
+import { PeakMeter, copyArgs, detailsFromProbe, encoderThreads, formatDetails, frameFileName, parseProgress, parseRate, pruneCopies, saveFrame, startCopy, thumbnail, waveform, wrapCommand } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -193,5 +193,25 @@ describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx and libvorbis
       execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', out]).toString(),
     ).streams.map((s: { codec_name: string }) => s.codec_name)
     expect(codecs.sort()).toEqual(['h264', 'mp3'])
+  })
+})
+
+describe('thumbnail', () => {
+  it('takes a small frame once per file version, and refuses a file without a picture', async () => {
+    const dir = tempDir()
+    const film = path.join(dir, 'short.mp4')
+    // One second long: the 2 s point is past the end, so the first frame is taken.
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x568:rate=10:duration=1', '-c:v', 'libx264', film])
+    const cache = path.join(dir, 'c')
+    const out = await thumbnail(film, { dir: cache })
+    expect(out.endsWith('.thumb.jpg')).toBe(true)
+    const [w] = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width', '-of', 'csv=p=0', out]).toString().trim().split(',')
+    expect(Number(w)).toBe(192)
+    expect(await thumbnail(film, { dir: cache })).toBe(out)
+    expect(fs.readdirSync(cache)).toEqual([path.basename(out)])
+
+    const sound = path.join(dir, 'tone.wav')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', sound])
+    await expect(thumbnail(sound, { dir: cache })).rejects.toThrow(/no picture/)
   })
 })

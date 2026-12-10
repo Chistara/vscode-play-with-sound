@@ -261,11 +261,56 @@ export const COPY_DIR = path.join(os.homedir(), '.cache', 'play-with-sound')
 
 const copies = new Map<string, Copy>()
 
+/** A name for this version of `file`: its path, size and modification time. */
+function fileKey(file: string): string {
+  const stat = fs.statSync(file)
+  return createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
+}
+
 /** Where the VS Code copy of `file` lives (whether or not it exists yet). */
 export function copyPath(file: string, dir = COPY_DIR, kind: CopyKind = 'webm'): string {
-  const stat = fs.statSync(file)
-  const key = createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
+  const key = fileKey(file)
   return path.join(dir, kind === 'mp4' ? `${key}.h264.mp4` : `${key}.vp8.webm`)
+}
+
+const thumbs = new Map<string, Promise<string>>()
+
+/**
+ * A small frame of `file` (192 px wide, JPEG) for lists, made once per file version and kept with
+ * the copies. Taken 2 s in, past most fades from black; a shorter film gives its first frame.
+ * Rejects for a file without a picture.
+ */
+export function thumbnail(file: string, opts: { ffmpegPath?: string; dir?: string } = {}): Promise<string> {
+  const { ffmpegPath = 'ffmpeg', dir = COPY_DIR } = opts
+  let out: string
+  try {
+    out = path.join(dir, `${fileKey(file)}.thumb.jpg`)
+  } catch (e) {
+    return Promise.reject(e)
+  }
+  const known = thumbs.get(out)
+  if (known) return known
+  const made = (async () => {
+    if (fs.existsSync(out)) {
+      const now = new Date()
+      fs.utimesSync(out, now, now)
+      return out
+    }
+    await fs.promises.mkdir(dir, { recursive: true })
+    const tmp = `${out}.${process.pid}.part.jpg`
+    for (const at of ['2', '0']) {
+      await execFileAsync(ffmpegPath, ['-nostdin', '-v', 'error', '-y', '-ss', at, '-i', file, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=192:-2', '-q:v', '4', tmp]).catch(() => {})
+      if (fs.existsSync(tmp) && fs.statSync(tmp).size > 0) {
+        await fs.promises.rename(tmp, out)
+        return out
+      }
+    }
+    await fs.promises.rm(tmp, { force: true })
+    throw new Error('no picture to take a frame from')
+  })()
+  thumbs.set(out, made)
+  made.catch(() => thumbs.delete(out))
+  return made
 }
 
 /**

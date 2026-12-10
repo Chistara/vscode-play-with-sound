@@ -5,6 +5,7 @@ vi.mock('vscode', () => ({
   workspace: { getConfiguration: () => ({ get: () => 'vscode', update: vi.fn() }), asRelativePath: (p: string) => p },
   window: { showErrorMessage: vi.fn(), showWarningMessage: vi.fn() },
   ConfigurationTarget: { Global: 1 },
+  Uri: { file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }) },
 }))
 
 import { PanelProvider } from '../src/panel'
@@ -21,6 +22,8 @@ function fakeView() {
     get html() {
       return pages[pages.length - 1] ?? ''
     },
+    cspSource: 'vscode-resource:',
+    asWebviewUri: (u: { fsPath: string }) => ({ toString: () => `https://webview${u.fsPath}` }),
     postMessage: vi.fn(),
     onDidReceiveMessage: (f: (m: unknown) => Promise<void>) => {
       receive = f
@@ -30,10 +33,10 @@ function fakeView() {
   return { view, pages, send: (m: unknown) => receive(m) }
 }
 
-function provider() {
+function provider(list: { file: string; at: number; t: number; duration: number }[] = []) {
   const played: string[] = []
   const p = new PanelProvider({
-    history: { list: () => [], opened: async () => {}, remove: async () => {}, clear: async () => {} } as never,
+    history: { list: () => list, opened: async () => {}, remove: async () => {}, clear: async () => {} } as never,
     playerUrl: async (f) => `http://x/${f}`,
     webviewPlayer: async (_w, f) => {
       played.push(f)
@@ -42,6 +45,11 @@ function provider() {
     roots: () => [],
     openInBrowser: async () => true,
     openInEditor: async () => {},
+    thumbnail: async (f) => {
+      if (f.endsWith('.wav')) throw new Error('no picture')
+      return `/cache/${f.split('/').pop()}.thumb.jpg`
+    },
+    thumbRoot: { fsPath: '/cache' } as never,
     log: () => {},
   })
   return { p, played }
@@ -87,5 +95,19 @@ describe('side panel', () => {
     await send({ type: 'ready' })
     await settle()
     expect(played).toEqual(['/films/c.mp4', '/films/c.mp4'])
+  })
+
+  it('sends each film in Recent with its frame once the frame is made', async () => {
+    const { p } = provider([
+      { file: '/films/a.mp4', at: 1, t: 3, duration: 10 },
+      { file: '/films/tone.wav', at: 0, t: 0, duration: 0 },
+    ])
+    const { view } = fakeView()
+    await p.resolveWebviewView(view as never)
+    p.refresh()
+    await new Promise((r) => setTimeout(r, 300))
+    const states = view.webview.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === 'state')
+    const last = states[states.length - 1]
+    expect(last.history.map((h: { thumb: string }) => h.thumb)).toEqual(['https://webview/cache/a.mp4.thumb.jpg', ''])
   })
 })

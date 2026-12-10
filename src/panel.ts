@@ -13,6 +13,10 @@ export interface PanelDeps {
   roots(file: string): vscode.Uri[]
   openInBrowser(file: string): Promise<boolean>
   openInEditor(file: string): Promise<void>
+  /** A small frame of `file` on disk; rejects for a file without a picture. */
+  thumbnail(file: string): Promise<string>
+  /** The folder the frames live in, which the panel's page may load from. */
+  thumbRoot: vscode.Uri
   log(line: string): void
 }
 
@@ -28,21 +32,24 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   /** The file whose player the view's page holds; the page says «ready» after every load. */
   private loaded: string | undefined
   private pendingNote: string | undefined
+  /** Each file's frame as a webview address; '' when it has none. */
+  private readonly thumbs = new Map<string, string>()
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly deps: PanelDeps) {}
 
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
     this.view = view
     this.loaded = undefined
-    view.webview.options = { enableScripts: true, localResourceRoots: [] }
-    view.webview.html = page(undefined)
+    view.webview.options = { enableScripts: true, localResourceRoots: [this.deps.thumbRoot] }
+    view.webview.html = page(undefined, view.webview.cspSource)
     view.onDidDispose(() => {
       this.view = undefined
     })
     view.onDidChangeVisibility(() => {
       if (view.visible) this.refresh()
     })
-    view.webview.onDidReceiveMessage(async (m: { type: string; file?: string; value?: string }) => {
+    view.webview.onDidReceiveMessage(async (m: { type: string; file?: string }) => {
       const file = m.file
       if (m.type === 'ready') {
         this.refresh()
@@ -54,21 +61,9 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'play' && file) void this.play(file)
       if (m.type === 'browser' && file) void this.deps.openInBrowser(file)
-      if (m.type === 'editor' && file) void this.deps.openInEditor(file)
       if (m.type === 'reveal' && file) void vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(file))
       if (m.type === 'remove' && file) {
         await this.deps.history.remove(file)
-        this.refresh()
-      }
-      if (m.type === 'clear') {
-        const ok = await vscode.window.showWarningMessage('Clear the Play with Sound history?', { modal: true }, 'Clear')
-        if (ok === 'Clear') {
-          await this.deps.history.clear()
-          this.refresh()
-        }
-      }
-      if (m.type === 'playIn' && (m.value === 'vscode' || m.value === 'panel' || m.value === 'browser')) {
-        await vscode.workspace.getConfiguration('playWithSound').update('playIn', m.value, vscode.ConfigurationTarget.Global)
         this.refresh()
       }
     })
@@ -88,8 +83,8 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     this.loaded = file
     try {
       const webview = this.view.webview
-      webview.options = { enableScripts: true, localResourceRoots: this.deps.roots(file) }
-      webview.html = page(await this.deps.webviewPlayer(webview, file, note))
+      webview.options = { enableScripts: true, localResourceRoots: [...this.deps.roots(file), this.deps.thumbRoot] }
+      webview.html = page(await this.deps.webviewPlayer(webview, file, note), webview.cspSource)
       this.deps.log(`side panel: playing ${path.basename(file)}`)
     } catch (e) {
       this.deps.log(`side panel: cannot play ${file}: ${String(e)}`)
@@ -98,16 +93,53 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     this.refresh()
   }
 
-  /** Sends the history and options to the panel. */
+  /** Opens the file playing here in an editor tab. */
+  toEditor(): void {
+    if (this.current) void this.deps.openInEditor(this.current)
+  }
+
+  /** Asks, then forgets every file played. */
+  async clear(): Promise<void> {
+    const ok = await vscode.window.showWarningMessage('Clear the Play with Sound history?', { modal: true }, 'Clear')
+    if (ok !== 'Clear') return
+    await this.deps.history.clear()
+    this.refresh()
+  }
+
+  /** Sends the history to the panel, with each file's frame once it is made. */
   refresh(): void {
-    if (!this.view) return
-    const playIn = vscode.workspace.getConfiguration('playWithSound').get<string>('playIn') || 'vscode'
-    const history = this.deps.history.list().map((e) => ({
-      ...e,
-      name: path.basename(e.file),
-      dir: vscode.workspace.asRelativePath(path.dirname(e.file)),
-    }))
-    void this.view.webview.postMessage({ type: 'state', history, current: this.current, playIn, now: Date.now() })
+    const view = this.view
+    if (!view) return
+    const history = this.deps.history.list().map((e) => {
+      let thumb = this.thumbs.get(e.file)
+      if (thumb === undefined) {
+        this.thumbs.set(e.file, '')
+        this.deps.thumbnail(e.file).then(
+          (p) => {
+            this.thumbs.set(e.file, view.webview.asWebviewUri(vscode.Uri.file(p)).toString())
+            this.refreshSoon()
+          },
+          () => {},
+        )
+        thumb = ''
+      }
+      return {
+        ...e,
+        name: path.basename(e.file),
+        dir: vscode.workspace.asRelativePath(path.dirname(e.file)),
+        thumb,
+      }
+    })
+    void view.webview.postMessage({ type: 'state', history, current: this.current, now: Date.now() })
+  }
+
+  /** One refresh for a burst of frames arriving together. */
+  private refreshSoon(): void {
+    if (this.refreshTimer) return
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined
+      this.refresh()
+    }, 150)
   }
 }
 
@@ -115,107 +147,96 @@ export class PanelProvider implements vscode.WebviewViewProvider {
  * The panel: the player for the current file (its own page, run in this webview), then the
  * history and the options. Without a file, a hint takes the player's place.
  */
-function page(player: string | undefined): string {
+function page(player: string | undefined, cspSource: string): string {
   const nonce = randomBytes(16).toString('hex')
   const extras = `<section id="panel">
-<div id="bar"><span id="now"></span><button id="toEditor" title="Open in an editor tab"${player ? '' : ' disabled'}>⧉ Tab</button></div>
-<h2><span>History</span><button id="clear" title="Clear the history">Clear</button></h2>
+<h2>Recent</h2>
 <ul id="history"></ul>
-<div id="none" hidden>Nothing played yet.</div>
-<h2><span>Open media files in</span></h2>
-<label><input type="radio" name="playIn" value="vscode"> an editor tab</label>
-<label><input type="radio" name="playIn" value="panel"> this side panel</label>
-<label><input type="radio" name="playIn" value="browser"> my browser (original quality)</label>
-<p class="hint">Click the player, then: Space play · ←/→ 5 s · , . one frame · A/B repeat · S save frame · W original in browser · ? all keys.
-Drag this view to the right-hand side bar to keep it beside your editor.</p>
+<div id="none" hidden>Films and sounds you play show here.</div>
 </section>
 <style nonce="${nonce}">
   body { height: auto; min-height: 100%; overflow: auto; padding-bottom: 12px; margin: 0; background: var(--vscode-sideBar-background);
          font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
   #app { height: auto; }
   #stage { flex: none; height: min(52vh, 480px); background: #000; }
-  #empty { padding: 32px 16px; text-align: center; color: var(--vscode-descriptionForeground); line-height: 1.5; }
-  #panel { width: 100%; align-self: stretch; text-align: left; margin-top: 8px; }
-  #bar { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }
-  #now { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; opacity: 0.85; }
-  button { font: inherit; border: none; border-radius: 2px; padding: 2px 8px; cursor: pointer;
-           color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-  button:hover { background: var(--vscode-button-secondaryHoverBackground); }
-  button[disabled] { opacity: 0.4; cursor: default; }
-  h2 { display: flex; align-items: center; margin: 12px 8px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase;
-       letter-spacing: 0.04em; color: var(--vscode-sideBarSectionHeader-foreground, inherit); }
-  h2 span { flex: 1; }
-  h2 button { font-size: 11px; text-transform: none; letter-spacing: 0; padding: 0 6px; }
+  #empty { padding: 28px 16px 8px; text-align: center; color: var(--vscode-descriptionForeground); line-height: 1.6; }
+  #panel { width: 100%; }
+  h2 { margin: 10px 12px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+       color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground)); }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { position: relative; padding: 5px 8px 7px; cursor: pointer; }
+  li { position: relative; display: flex; gap: 10px; align-items: center; padding: 5px 12px; cursor: pointer; }
   li:hover { background: var(--vscode-list-hoverBackground); }
   li.current { background: var(--vscode-list-inactiveSelectionBackground); }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 44px; }
+  .thumb { position: relative; flex: none; width: 64px; height: 40px; border-radius: 4px; overflow: hidden;
+           background: var(--vscode-editorWidget-background, #2a2a2a) center / cover no-repeat; }
+  .thumb.sound::after { content: '♪'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 16px;
+                        color: var(--vscode-descriptionForeground); }
+  .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--vscode-progressBar-background); }
+  .text { min-width: 0; flex: 1; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .progress { position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; background: var(--vscode-progressBar-background); opacity: 0.8; }
-  .acts { position: absolute; right: 6px; top: 4px; display: none; gap: 2px; }
-  li:hover .acts { display: flex; }
-  .acts button { padding: 0 5px; background: transparent; color: var(--vscode-icon-foreground); }
+  .acts { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 2px; padding-left: 8px;
+          background: inherit; }
+  li:hover .acts { display: flex; background: var(--vscode-list-hoverBackground); }
+  .acts button { width: 24px; height: 22px; padding: 0; border: none; border-radius: 4px; background: transparent;
+                 color: var(--vscode-icon-foreground, inherit); font: inherit; cursor: pointer; }
   .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #none { padding: 4px 8px; color: var(--vscode-descriptionForeground); }
-  label { display: block; padding: 2px 8px; cursor: pointer; }
-  .hint { padding: 6px 8px 0; font-size: 11px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
+  #none { padding: 4px 12px; color: var(--vscode-descriptionForeground); }
 </style>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi()
   const list = document.getElementById('history')
-  let current = null
   const clock = (t) => { t = Math.round(t || 0); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s }
   const ago = (ms, now) => { const s = (now - ms) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min ago' : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' d ago' }
   const send = (type, extra) => vscode.postMessage(Object.assign({ type }, extra))
-  const toEditor = document.getElementById('toEditor')
-  if (toEditor) toEditor.onclick = () => current && send('editor', { file: current })
-  document.getElementById('clear').onclick = () => send('clear')
-  for (const r of document.querySelectorAll('input[name=playIn]')) r.onchange = () => send('playIn', { value: r.value })
   function button(label, title, fn) {
-    const b = document.createElement('button'); b.textContent = label; b.title = title
+    const b = document.createElement('button'); b.textContent = label; b.title = title; b.setAttribute('aria-label', title)
     b.onclick = (e) => { e.stopPropagation(); fn() }
     return b
   }
+  const SOUND = /\.(m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i
   window.addEventListener('message', (e) => {
     const m = e.data
-    if (m.type === 'state') {
-      current = m.current || current
-      for (const r of document.querySelectorAll('input[name=playIn]')) r.checked = r.value === m.playIn
-      list.replaceChildren(...m.history.map((h) => {
-        const li = document.createElement('li')
-        if (h.file === current) li.className = 'current'
-        li.title = h.file
-        const name = document.createElement('div'); name.className = 'name'; name.textContent = h.name
-        const meta = document.createElement('div'); meta.className = 'meta'
-        meta.textContent = (h.duration ? clock(h.t) + ' / ' + clock(h.duration) : '') + (h.duration ? ' · ' : '') + ago(h.at, m.now) + ' · ' + h.dir
-        const acts = document.createElement('div'); acts.className = 'acts'
-        acts.append(
-          button('↗', 'The original in your browser', () => send('browser', { file: h.file })),
-          button('⌖', 'Reveal in the Explorer', () => send('reveal', { file: h.file })),
-          button('✕', 'Remove from the history', () => send('remove', { file: h.file })),
-        )
-        li.append(name, meta, acts)
-        if (h.duration) { const p = document.createElement('div'); p.className = 'progress'; p.style.width = 'calc((100% - 16px) * ' + Math.min(1, h.t / h.duration).toFixed(3) + ')'; li.append(p) }
-        li.onclick = () => send('play', { file: h.file })
-        return li
-      }))
-      document.getElementById('none').hidden = m.history.length > 0
-    }
+    if (m.type !== 'state') return
+    list.replaceChildren(...m.history.map((h) => {
+      const li = document.createElement('li')
+      if (h.file === m.current) li.className = 'current'
+      li.title = h.file
+      const thumb = document.createElement('div'); thumb.className = 'thumb'
+      if (h.thumb) thumb.style.backgroundImage = 'url("' + h.thumb + '")'
+      else if (SOUND.test(h.file)) thumb.classList.add('sound')
+      if (h.duration) { const bar = document.createElement('div'); bar.className = 'bar'; bar.style.width = (Math.min(1, h.t / h.duration) * 100).toFixed(1) + '%'; thumb.append(bar) }
+      const text = document.createElement('div'); text.className = 'text'
+      const name = document.createElement('div'); name.className = 'name'; name.textContent = h.name
+      const meta = document.createElement('div'); meta.className = 'meta'
+      meta.textContent = (h.duration ? clock(h.t) + ' / ' + clock(h.duration) + ' · ' : '') + ago(h.at, m.now) + ' · ' + h.dir
+      text.append(name, meta)
+      const acts = document.createElement('div'); acts.className = 'acts'
+      acts.append(
+        button('↗', 'The original in your browser', () => send('browser', { file: h.file })),
+        button('⌖', 'Reveal in the Explorer', () => send('reveal', { file: h.file })),
+        button('✕', 'Remove from Recent', () => send('remove', { file: h.file })),
+      )
+      li.append(thumb, text, acts)
+      li.onclick = () => send('play', { file: h.file })
+      return li
+    }))
+    document.getElementById('none').hidden = m.history.length > 0
   })
   send('ready')
 </script>`
   if (player) {
     return player
       .replace(/script-src ([^;]+);/, `script-src $1 'nonce-${nonce}';`)
+      .replace(/img-src ([^;"]+)/, `img-src $1 ${cspSource}`)
       .replace('</body>', `${extras}\n</body>`)
   }
-  const csp = `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`
+  const csp = `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource}`
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"></head>
 <body>
-<div id="empty">Pick a file from the history below,<br>or right-click a media file → <b>Play in Side Panel</b>.</div>
+<div id="empty">Pick a film below, or right-click a media file<br>→ <b>Play in Side Panel</b>.</div>
 ${extras}
 </body>
 </html>`

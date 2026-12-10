@@ -118,6 +118,24 @@
         "command": "playWithSound.showLog",
         "title": "Show Log",
         "category": "Play with Sound"
+      },
+      {
+        "command": "playWithSound.panelToEditor",
+        "title": "Open in Editor Tab",
+        "category": "Play with Sound",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "playWithSound.clearHistory",
+        "title": "Clear Recent",
+        "category": "Play with Sound",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "playWithSound.chooseWhere",
+        "title": "Where Media Files Open…",
+        "category": "Play with Sound",
+        "icon": "$(settings-gear)"
       }
     ],
     "menus": {
@@ -145,6 +163,27 @@
         {
           "command": "playWithSound.playInPanel",
           "when": "activeCustomEditorId == playWithSound.player"
+        },
+        {
+          "command": "playWithSound.panelToEditor",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "playWithSound.panelToEditor",
+          "when": "view == playWithSound.panel",
+          "group": "navigation@1"
+        },
+        {
+          "command": "playWithSound.chooseWhere",
+          "when": "view == playWithSound.panel",
+          "group": "navigation@2"
+        },
+        {
+          "command": "playWithSound.clearHistory",
+          "when": "view == playWithSound.panel",
+          "group": "navigation@3"
         }
       ]
     },
