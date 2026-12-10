@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
   <kbd>J</kbd>/<kbd>L</kbd> 10 s, <kbd>,</kbd>/<kbd>.</kbd> one frame, <kbd>0</kbd>–<kbd>9</kbd> jump to 0–90 %,
   <kbd>↑</kbd>/<kbd>↓</kbd> volume, <kbd>M</kbd> mute, <kbd>[</kbd>/<kbd>]</kbd> speed, <kbd>\</kbd> normal speed,
   <kbd>R</kbd> loop, <kbd>F</kbd> full screen.
+- Window in window: *Picture in picture* (<kbd>P</kbd>) floats the film above every app where the client allows it;
+  otherwise, and with *Floating window* (<kbd>O</kbd>), the player moves into its own VS Code window kept always on
+  top (VS Code 1.86+). Also the command *Play with Sound: Move Player to a Floating Window*.
 
 ## [1.3.0] - 2026-12-10
 

@@ -17,8 +17,36 @@ body {
 
 video {
   max-width: 100%;
-  max-height: calc(100vh - 36px);
+  max-height: calc(100vh - 76px);
   background: #000;
+}
+
+#tools {
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+#tools[hidden] {
+  display: none;
+}
+
+button {
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #fff);
+  border: none;
+  border-radius: 2px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--vscode-button-secondaryHoverBackground, #45494e);
+}
+
+button[hidden] {
+  display: none;
 }
 
 #status {

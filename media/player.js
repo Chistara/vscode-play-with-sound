@@ -91,6 +91,30 @@
   })
   video.addEventListener('playing', () => say(`${name} · playing with sound`))
 
+  // Window in window: the browser's picture-in-picture where the client allows it, otherwise the
+  // extension moves the player into a floating VS Code window that stays on top.
+  const tools = /** @type {HTMLElement} */ (document.getElementById('tools'))
+  const pipButton = /** @type {HTMLButtonElement} */ (document.getElementById('pip'))
+  const popButton = /** @type {HTMLButtonElement} */ (document.getElementById('pop'))
+  const popOut = () => vscode.postMessage({ type: 'popOut' })
+  async function pictureInPicture() {
+    try {
+      if (document.pictureInPictureElement) return await document.exitPictureInPicture()
+      if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) throw new Error('not available')
+      await video.requestPictureInPicture()
+    } catch (e) {
+      log(`picture-in-picture refused (${e}); using a floating window`)
+      popOut()
+    }
+  }
+  pipButton.addEventListener('click', () => void pictureInPicture())
+  popButton.addEventListener('click', popOut)
+  video.addEventListener('loadedmetadata', () => {
+    tools.hidden = false
+    // An audio file has no picture to float.
+    if (!video.videoWidth) pipButton.hidden = true
+  })
+
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
   const FRAME = 1 / 30
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -122,6 +146,8 @@
       ']': () => setSpeed(1),
       '\\': () => { video.playbackRate = 1; setSpeed(0) },
       r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
+      p: () => void pictureInPicture(),
+      o: popOut,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
     })
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1

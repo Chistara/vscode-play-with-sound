@@ -25,6 +25,8 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
 - **Works in Remote - SSH, WSL, containers and Codespaces.** The conversion runs where the files are. If the
   webview cannot stream the file in your setup, the player falls back to a private loopback stream, then to an
   in-memory copy.
+- **Window in window.** Float the film in picture-in-picture, or move the player into its own always-on-top
+  window, and keep watching while you work.
 - **Keeps its cache small.** Copies unused for 7 days, or past 3 GB, are removed. Both limits are settings.
 - **Is private.** Nothing leaves your machine: there is no network access, telemetry or upload.
 
@@ -70,6 +72,8 @@ Files VS Code can already play (`.webm`, `.mp3`, `.wav`, …) work without ffmpe
 | <kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd> | Slower / faster / normal speed |
 | <kbd>R</kbd> | Loop |
 | <kbd>F</kbd> | Full screen |
+| <kbd>P</kbd> | Picture in picture |
+| <kbd>O</kbd> | Floating window, always on top |
 
 ## Settings
 

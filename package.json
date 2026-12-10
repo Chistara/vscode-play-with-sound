@@ -111,6 +111,11 @@
         "command": "playWithSound.showLog",
         "title": "Show Log",
         "category": "Play with Sound"
+      },
+      {
+        "command": "playWithSound.popOut",
+        "title": "Move Player to a Floating Window",
+        "category": "Play with Sound"
       }
     ],
     "menus": {
@@ -125,6 +130,10 @@
         {
           "command": "playWithSound.open",
           "when": "false"
+        },
+        {
+          "command": "playWithSound.popOut",
+          "when": "activeCustomEditorId == playWithSound.player"
         }
       ]
     },

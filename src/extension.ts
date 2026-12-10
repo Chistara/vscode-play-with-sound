@@ -21,7 +21,7 @@ function config() {
 }
 
 /** Messages the player page sends to the extension. */
-type FromPage = { type: 'log'; text: string }
+type FromPage = { type: 'log'; text: string } | { type: 'popOut' }
 
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(private readonly extensionUri: vscode.Uri) {}
@@ -41,6 +41,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     }
     panel.webview.onDidReceiveMessage((m: FromPage) => {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
+      if (m.type === 'popOut') void popOut(panel)
     })
     // The forwarded origin of the loopback stream is known before any file is registered, so the
     // page's Content Security Policy can name exactly it.
@@ -80,6 +81,34 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   }
 }
 
+/**
+ * Moves the player into its own floating VS Code window, kept on top of other windows: the
+ * fallback for picture-in-picture where the client refuses it. VS Code 1.86+ has floating editor
+ * windows; always-on-top and the compact frame came later, so each command is used only if this
+ * VS Code has it.
+ */
+async function popOut(panel: vscode.WebviewPanel): Promise<void> {
+  const have = new Set(await vscode.commands.getCommands(true))
+  const run = async (id: string) => {
+    if (!have.has(id)) return false
+    try {
+      await vscode.commands.executeCommand(id)
+      return true
+    } catch (e) {
+      log.appendLine(`${id} failed: ${String(e)}`)
+      return false
+    }
+  }
+  panel.reveal(undefined, false)
+  if (!(await run('workbench.action.moveEditorToNewWindow'))) {
+    void vscode.window.showInformationMessage('Play with Sound: this VS Code has no floating editor windows (VS Code 1.86 or newer).')
+    return
+  }
+  ;(await run('workbench.action.enableWindowAlwaysOnTop')) || (await run('workbench.action.toggleWindowAlwaysOnTop'))
+  await run('workbench.action.enableCompactAuxiliaryWindow')
+  log.appendLine('popped out into a floating window')
+}
+
 function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOrigin: string): string {
   const nonce = randomBytes(16).toString('hex')
   const script = webview.asWebviewUri(vscode.Uri.joinPath(media, 'player.js'))
@@ -101,6 +130,10 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
 </head>
 <body data-name="${esc(name)}">
 <video id="player" controls hidden></video>
+<div id="tools" hidden>
+  <button id="pip" type="button" title="Picture in picture (P)">⧉ Picture in picture</button>
+  <button id="pop" type="button" title="Floating window, always on top (O)">⇱ Floating window</button>
+</div>
 <div id="status">${esc(name)}: preparing…</div>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
@@ -131,6 +164,12 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(`Play with Sound: removed ${removed.length} cached copies.`)
     }),
     vscode.commands.registerCommand('playWithSound.showLog', () => log.show()),
+    vscode.commands.registerCommand('playWithSound.popOut', () => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab
+      if (tab?.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE) {
+        void vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow')
+      }
+    }),
   )
 }
 
