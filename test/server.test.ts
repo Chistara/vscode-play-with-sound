@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import type { Copy } from '../src/core'
 import { contentType, pageHtml, parseRange, PlayerServer, type Session } from '../src/server'
 
 describe('parseRange', () => {
@@ -36,7 +37,7 @@ describe('pageHtml', () => {
     expect(html).toContain('&lt;b&gt;&quot;x&quot;.mp4')
     expect(html).not.toContain('<b>"x"')
     expect(html).toContain("default-src 'none'")
-    expect(html).toContain('src="media"')
+    expect(html).toContain('src="player.js"')
   })
 })
 
@@ -50,11 +51,26 @@ describe('PlayerServer', () => {
   const file = path.join(dir, 'clip.mp4')
   fs.writeFileSync(file, Buffer.from('0123456789'))
   const server = new PlayerServer(assets)
+  // A copy being written: two pieces, then finished.
+  const part = path.join(dir, 'copy.part')
+  const final = path.join(dir, 'copy.webm')
+  fs.writeFileSync(part, 'AAAA')
+  let finish: (p: string) => void = () => {}
+  let finished = false
+  const copy: Copy = {
+    path: final,
+    part,
+    finished: () => finished,
+    progress: () => (finished ? 1 : 0.5),
+    done: new Promise<string>((r) => (finish = r)),
+  }
   const calls: string[] = []
   let peakCalls = 0
   const session: Session = {
     file,
-    info: async () => '1080×1920 · h264 + aac',
+    info: async () => ({ text: '1080×1920 · h264 + aac', videoCodec: 'h264', audioCodec: 'aac' }),
+    copy: async () => copy,
+    browser: async (t) => void calls.push(`browser ${t}`),
     peaks: async () => (peakCalls++, [0.5, 1]),
     resumeAt: () => 12.5,
     position: (t, d) => void calls.push(`position ${t} ${d}`),
@@ -92,7 +108,13 @@ describe('PlayerServer', () => {
 
   it('answers info and peaks, computing the peaks once', async () => {
     const base = await server.open(session)
-    expect(await (await fetch(base + 'info')).json()).toEqual({ name: 'clip.mp4', info: '1080×1920 · h264 + aac', resumeAt: 12.5 })
+    expect(await (await fetch(base + 'info')).json()).toEqual({
+      name: 'clip.mp4',
+      info: '1080×1920 · h264 + aac',
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      resumeAt: 12.5,
+    })
     expect(await (await fetch(base + 'peaks')).json()).toEqual({ peaks: [0.5, 1] })
     await fetch(base + 'peaks')
     expect(peakCalls).toBe(1)
@@ -105,6 +127,30 @@ describe('PlayerServer', () => {
     expect((await fetch(base + 'frame?t=1')).status).toBe(404)
     expect((await fetch(base + 'frame?t=-1', { method: 'POST' })).status).toBe(404)
     expect(calls).toEqual(['frame 3.5', 'position 7 30'])
+  })
+
+  it('streams a copy while it is written, then serves the finished file with ranges', async () => {
+    const base = await server.open(session)
+    expect(await (await fetch(base + 'copy-status?wait=0')).json()).toEqual({ ready: false, progress: 0.5 })
+    const growing = fetch(base + 'copy').then(async (r) => ({ ranges: r.headers.get('accept-ranges'), body: await r.text() }))
+    await new Promise((r) => setTimeout(r, 300))
+    fs.appendFileSync(part, 'BBBB')
+    await new Promise((r) => setTimeout(r, 300))
+    fs.renameSync(part, final)
+    finished = true
+    finish(final)
+    expect(await growing).toEqual({ ranges: 'none', body: 'AAAABBBB' })
+    expect(await (await fetch(base + 'copy-status')).json()).toEqual({ ready: true, progress: 1 })
+    const ranged = await fetch(base + 'copy', { headers: { Range: 'bytes=4-7' } })
+    expect(ranged.status).toBe(206)
+    expect(await ranged.text()).toBe('BBBB')
+  })
+
+  it('opens the original in the browser on POST', async () => {
+    const base = await server.open(session)
+    calls.length = 0
+    expect((await fetch(base + 'browser?t=12.5', { method: 'POST' })).status).toBe(204)
+    expect(calls).toEqual(['browser 12.5'])
   })
 
   it('says once when the browser loads the page and reads the file', async () => {

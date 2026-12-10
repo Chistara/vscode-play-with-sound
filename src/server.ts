@@ -12,6 +12,7 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as path from 'node:path'
+import type { Copy } from './core'
 
 const TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -56,8 +57,8 @@ export function parseRange(header: string | undefined, size: number): { start: n
 /** What the extension supplies for one file; the server only routes. */
 export interface Session {
   file: string
-  /** One line about the file (resolution, codecs, length…), or empty. */
-  info(): Promise<string>
+  /** One line about the file (resolution, codecs, length…), and its codecs, as ffprobe names them. */
+  info(): Promise<{ text: string; videoCodec?: string; audioCodec?: string }>
   /** Peaks 0..1 for the waveform, or none. */
   peaks(): Promise<number[]>
   /** Where to continue, in seconds; 0 for the start. */
@@ -65,6 +66,10 @@ export interface Session {
   position(t: number, duration: number): void
   /** Saves the frame at `t` seconds and returns where it went. */
   saveFrame(t: number): Promise<string>
+  /** The VP8 + Vorbis copy for players that cannot decode the original; started on first use. */
+  copy(): Promise<Copy>
+  /** Opens the original in the user's own browser, at `t` seconds. */
+  browser(t: number): Promise<void>
   /** Told once when the browser loads the page and once when it starts reading the file. */
   seen?(what: 'page' | 'media'): void
 }
@@ -84,12 +89,13 @@ export function pageHtml(name: string): string {
 <link rel="stylesheet" href="player.css">
 </head>
 <body data-name="${escapeHtml(name)}">
-<div id="stage"><video id="player" src="media" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
+<div id="stage"><video id="player" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
 <div id="tools" hidden>
   <button id="pip" type="button" title="Picture in picture: float the film over other windows (P)">⧉ Picture in picture</button>
   <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)">▣ Save frame</button>
   <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden>▯ Safe areas: off</button>
   <button id="keys" type="button" title="Keyboard shortcuts (?)">⌨ Keys</button>
+  <button id="web" type="button" title="The original file in your own browser: full quality, hardware decoding (W)" hidden>↗ Original in browser</button>
 </div>
 <canvas id="wave" hidden title="Click or drag to seek"></canvas>
 <div id="info" hidden></div>
@@ -176,7 +182,26 @@ export class PlayerServer {
       return sendFile(req, res, session.file)
     }
     if (route === 'info' && get) {
-      return json(res, 200, { name: path.basename(session.file), info: await session.info().catch(() => ''), resumeAt: session.resumeAt() })
+      const i = await session.info().catch(() => ({ text: '', videoCodec: undefined, audioCodec: undefined }))
+      return json(res, 200, {
+        name: path.basename(session.file),
+        info: i.text,
+        videoCodec: i.videoCodec ?? null,
+        audioCodec: i.audioCodec ?? null,
+        resumeAt: session.resumeAt(),
+      })
+    }
+    if (route === 'copy' && get) {
+      once('media')
+      const c = await session.copy()
+      return c.finished() ? sendFile(req, res, c.path) : sendGrowing(req, res, c)
+    }
+    if (route === 'copy-status' && get) {
+      const c = await session.copy()
+      if (!c.finished() && url.searchParams.get('wait') !== '0') {
+        await Promise.race([c.done.catch(() => {}), new Promise((r) => setTimeout(r, 20_000))])
+      }
+      return json(res, 200, { ready: c.finished(), progress: c.progress() })
     }
     if (route === 'peaks' && get) {
       let p = this.peaks.get(token)
@@ -186,6 +211,10 @@ export class PlayerServer {
     const t = Number(url.searchParams.get('t'))
     if (route === 'frame' && post && Number.isFinite(t) && t >= 0) {
       return json(res, 200, { saved: await session.saveFrame(t) })
+    }
+    if (route === 'browser' && post && Number.isFinite(t) && t >= 0) {
+      await session.browser(t)
+      return void res.writeHead(204).end()
     }
     if (route === 'position' && post && Number.isFinite(t) && t >= 0) {
       session.position(t, Number(url.searchParams.get('d')) || 0)
@@ -219,4 +248,55 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
   })
   if (req.method === 'HEAD') return void res.end()
   fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res)
+}
+
+/**
+ * Streams a copy while ffmpeg writes it: what is on disk now, then each new piece, until the copy
+ * is finished. No length and no ranges (the size is not known yet); the page switches to the
+ * finished file, which has both, once the copy is done.
+ */
+async function sendGrowing(req: http.IncomingMessage, res: http.ServerResponse, c: Copy): Promise<void> {
+  res.writeHead(200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'none' })
+  if (req.method === 'HEAD') return void res.end()
+  // ffmpeg creates the part a moment after it starts; wait for it (or for the finished copy).
+  let fh: fs.promises.FileHandle | undefined
+  for (let waited = 0; !fh; waited += 100) {
+    fh = await fs.promises.open(c.finished() ? c.path : c.part, 'r').catch(() => undefined)
+    if (fh) break
+    if (waited > 30_000) return void res.end()
+    await Promise.race([c.done.catch(() => {}), new Promise((r) => setTimeout(r, 100))])
+  }
+  let closed = false
+  res.on('close', () => {
+    closed = true
+  })
+  const buf = Buffer.alloc(1 << 20)
+  let pos = 0
+  try {
+    while (!closed) {
+      const finished = c.finished()
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos)
+      if (bytesRead > 0) {
+        pos += bytesRead
+        // Wait for the client to take more, or to go away (the page switched to the finished copy).
+        if (!res.write(buf.subarray(0, bytesRead))) {
+          await new Promise<void>((r) => {
+            const done = () => {
+              res.off('drain', done)
+              res.off('close', done)
+              r()
+            }
+            res.once('drain', done)
+            res.once('close', done)
+          })
+        }
+        continue
+      }
+      if (finished) break
+      await Promise.race([c.done.catch(() => {}), new Promise((r) => setTimeout(r, 150))])
+    }
+  } finally {
+    await fh.close()
+    if (!res.writableEnded) res.end()
+  }
 }
