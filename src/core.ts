@@ -215,7 +215,7 @@ export function copyArgs(
     args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '16', '-b:v', '8M', '-crf', '10', '-qmin', '4', '-qmax', '40', '-threads', String(threads))
   }
   if (!d.audioCodec) args.push('-an')
-  else if (kind === 'mp4') args.push('-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '192k')
+  else if (kind === 'mp4') args.push('-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '320k')
   else args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
   args.push('-progress', 'pipe:1')
   if (kind === 'mp4') args.push('-movflags', '+faststart', '-f', 'mp4', output)
@@ -271,6 +271,48 @@ function fileKey(file: string): string {
 export function copyPath(file: string, dir = COPY_DIR, kind: CopyKind = 'webm'): string {
   const key = fileKey(file)
   return path.join(dir, kind === 'mp4' ? `${key}.h264.mp4` : `${key}.vp8.webm`)
+}
+
+/**
+ * The waveform of `file`, kept on disk with the copies so a film opened again shows it at once.
+ * Computed with `waveform` the first time.
+ */
+export async function cachedWaveform(
+  file: string,
+  duration: number,
+  opts: { buckets?: number; ffmpegPath?: string; dir?: string } = {},
+): Promise<number[]> {
+  const { buckets = 1200, ffmpegPath = 'ffmpeg', dir = COPY_DIR } = opts
+  const out = path.join(dir, `${fileKey(file)}.peaks.${buckets}.json`)
+  try {
+    const peaks = JSON.parse(await fs.promises.readFile(out, 'utf8'))
+    if (Array.isArray(peaks) && peaks.length === buckets) {
+      const now = new Date()
+      await fs.promises.utimes(out, now, now).catch(() => {})
+      return peaks
+    }
+  } catch {
+    // Not made yet.
+  }
+  const peaks = await waveform(file, duration, buckets, ffmpegPath)
+  await fs.promises.mkdir(dir, { recursive: true })
+  const tmp = `${out}.${process.pid}.part`
+  await fs.promises.writeFile(tmp, JSON.stringify(peaks.map((p) => Math.round(p * 1000) / 1000)))
+  await fs.promises.rename(tmp, out)
+  return peaks
+}
+
+/**
+ * Whether VS Code's player will need the H.264 + MP3 copy of a film: VS Code ships no AAC (nor
+ * HEVC or AV1), so nearly every .mp4 and .mov does. Starting the copy when the file opens, not
+ * when the page asks, saves that second. Sound-only files and pictures it plays are left alone.
+ */
+export function needsMp4Copy(d: { videoCodec?: string | null; audioCodec?: string | null }): boolean {
+  const v = d.videoCodec
+  const a = d.audioCodec
+  if (!v) return false
+  const playableAudio = !a || a === 'mp3' || a === 'vorbis' || a === 'flac' || a.startsWith('pcm_')
+  return v !== 'h264' && v !== 'vp8' ? true : !playableAudio
 }
 
 const thumbs = new Map<string, Promise<string>>()

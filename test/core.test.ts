@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PeakMeter, copyArgs, detailsFromProbe, encoderThreads, formatDetails, frameFileName, parseProgress, parseRate, pruneCopies, saveFrame, startCopy, thumbnail, waveform, wrapCommand } from '../src/core'
+import { PeakMeter, copyArgs, detailsFromProbe, encoderThreads, formatDetails, frameFileName, parseProgress, parseRate, pruneCopies, saveFrame, startCopy, thumbnail, waveform, wrapCommand, cachedWaveform, needsMp4Copy } from '../src/core'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -213,5 +213,32 @@ describe('thumbnail', () => {
     const sound = path.join(dir, 'tone.wav')
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', sound])
     await expect(thumbnail(sound, { dir: cache })).rejects.toThrow(/no picture/)
+  })
+})
+
+describe('needsMp4Copy', () => {
+  it('copies films whose sound or picture VS Code cannot decode, and nothing else', () => {
+    expect(needsMp4Copy({ videoCodec: 'h264', audioCodec: 'aac' })).toBe(true)
+    expect(needsMp4Copy({ videoCodec: 'vp9', audioCodec: 'opus' })).toBe(true)
+    expect(needsMp4Copy({ videoCodec: 'hevc', audioCodec: null })).toBe(true)
+    expect(needsMp4Copy({ videoCodec: 'h264', audioCodec: 'mp3' })).toBe(false)
+    expect(needsMp4Copy({ videoCodec: 'h264', audioCodec: null })).toBe(false)
+    expect(needsMp4Copy({ videoCodec: 'vp8', audioCodec: 'vorbis' })).toBe(false)
+    expect(needsMp4Copy({ videoCodec: null, audioCodec: 'aac' })).toBe(false)
+  })
+})
+
+describe('cachedWaveform', () => {
+  it('reads the sound once, then answers from disk', async () => {
+    const dir = tempDir()
+    const sound = path.join(dir, 'tone.wav')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', sound])
+    const cache = path.join(dir, 'c')
+    const first = await cachedWaveform(sound, 1, { buckets: 50, dir: cache })
+    expect(first).toHaveLength(50)
+    expect(Math.max(...first)).toBeGreaterThan(0.1)
+    // A broken ffmpeg proves the second answer comes from disk.
+    const again = await cachedWaveform(sound, 1, { buckets: 50, dir: cache, ffmpegPath: '/nonexistent/ffmpeg' })
+    expect(again).toEqual(first.map((p) => Math.round(p * 1000) / 1000))
   })
 })

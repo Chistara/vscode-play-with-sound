@@ -2,7 +2,7 @@ import * as vscode from 'vscode'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { COPY_DIR, type Copy, copyPath, describe, formatDetails, pruneCopies, saveFrame, startCopy, thumbnail, waveform } from './core'
+import { COPY_DIR, type Copy, type CopyKind, cachedWaveform, copyPath, describe, formatDetails, needsMp4Copy, pruneCopies, saveFrame, startCopy, thumbnail } from './core'
 import { PlayerServer, pageHtml } from './server'
 import { Positions } from './positions'
 import { floatedWhenClosed, type FloatState } from './floating'
@@ -33,6 +33,8 @@ function config() {
 
 /** One player per file version and window session; reopening a file reuses its page. */
 const pages = new Map<string, string>()
+/** Starts the copy a file's player will most likely ask for, per file version. */
+const warmers = new Map<string, () => void>()
 
 /** The URL of the file's player page, reachable from the user's machine (ports forwarded). */
 async function playerUrl(file: string): Promise<string> {
@@ -47,37 +49,42 @@ async function playerUrl(file: string): Promise<string> {
     })
     let lastLogged = 0
     const copies = new Map<string, Copy>()
+    const makeCopy = async (kind: CopyKind): Promise<Copy> => {
+      const d = await details
+      if (!d) throw new Error('ffprobe could not read the file')
+      let copy = copies.get(kind)
+      if (!copy) {
+        copy = startCopy(file, d, { ffmpegPath: c.ffmpegPath, slice: c.slice, kind })
+        copies.set(kind, copy)
+        const what = kind === 'mp4' ? 'H.264 + MP3' : 'VP8 + Vorbis'
+        log.appendLine(`${path.basename(file)}: ${copy.finished() ? 'reusing' : 'making'} the ${what} copy for VS Code's player`)
+        copy.done.then(
+          (p) => log.appendLine(`${path.basename(file)}: ${what} copy ready ${p}`),
+          (err) => {
+            copies.delete(kind)
+            log.appendLine(`${path.basename(file)}: ${what} copy failed: ${String(err)}`)
+          },
+        )
+      }
+      return copy
+    }
+    // Inside VS Code nearly every film needs the H.264 + MP3 copy: start it now, not when the page asks.
+    warmers.set(key, () => {
+      void details.then((d) => (d && needsMp4Copy(d) ? makeCopy('mp4') : undefined)).catch(() => {})
+    })
     local = await server.open({
       file,
       info: async () => {
         const d = await details
         return { text: d ? formatDetails(d) : '', videoCodec: d?.videoCodec, audioCodec: d?.audioCodec }
       },
-      copy: async (kind) => {
-        const d = await details
-        if (!d) throw new Error('ffprobe could not read the file')
-        let copy = copies.get(kind)
-        if (!copy) {
-          copy = startCopy(file, d, { ffmpegPath: c.ffmpegPath, slice: c.slice, kind })
-          copies.set(kind, copy)
-          const what = kind === 'mp4' ? 'H.264 + MP3' : 'VP8 + Vorbis'
-          log.appendLine(`${path.basename(file)}: ${copy.finished() ? 'reusing' : 'making'} the ${what} copy for VS Code's player`)
-          copy.done.then(
-            (p) => log.appendLine(`${path.basename(file)}: ${what} copy ready ${p}`),
-            (err) => {
-              copies.delete(kind)
-              log.appendLine(`${path.basename(file)}: ${what} copy failed: ${String(err)}`)
-            },
-          )
-        }
-        return copy
-      },
+      copy: makeCopy,
       browser: async (t) => {
         await openInBrowser(file, t)
       },
       peaks: async () => {
         const d = await details
-        return d?.audioCodec && d.duration > 0 ? waveform(file, d.duration, 1200, c.ffmpegPath) : []
+        return d?.audioCodec && d.duration > 0 ? cachedWaveform(file, d.duration, { ffmpegPath: c.ffmpegPath }) : []
       },
       report: (line) => log.appendLine(`${path.basename(file)}: page: ${line}`),
       seen: (what) => log.appendLine(`${path.basename(file)}: the browser ${what === 'page' ? 'loaded the player' : 'is reading the file'}`),
@@ -143,6 +150,8 @@ export function playerRoots(file: string): vscode.Uri[] {
  */
 export async function webviewPlayer(webview: vscode.Webview, file: string, note?: string): Promise<string> {
   const api = await playerUrl(file)
+  const stat = fs.statSync(file)
+  warmers.get(`${file}\0${stat.size}\0${stat.mtimeMs}`)?.()
   const asset = (n: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', n)).toString()
   return pageHtml(path.basename(file), {
     api,
