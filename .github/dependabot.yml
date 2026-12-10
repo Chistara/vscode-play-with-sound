@@ -8,8 +8,10 @@ updates:
       dev-dependencies:
         dependency-type: development
     ignore:
-      # @types/vscode follows engines.vscode; majors are taken deliberately in a
-      # planned release, not through automatic PRs.
+      # @types/vscode must never be newer than engines.vscode (vsce refuses to
+      # package); it moves only with a deliberate engines bump.
+      - dependency-name: "@types/vscode"
+      # Majors are taken deliberately in a planned release, not through automatic PRs.
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
