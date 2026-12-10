@@ -96,6 +96,8 @@ Files VS Code can already play (`.webm`, `.mp3`, `.wav`, …) work without ffmpe
 | <kbd>O</kbd> | Floating window, always on top |
 | <kbd>S</kbd> | Save this frame as a PNG |
 | <kbd>G</kbd> | Phone safe areas (vertical films): off → Story → Reels / Shorts |
+| <kbd>A</kbd> / <kbd>B</kbd> | Mark the start / end of a part to repeat (A–B loop) |
+| <kbd>Esc</kbd> | Stop the A–B loop |
 
 ## Settings
 

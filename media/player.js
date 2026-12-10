@@ -92,7 +92,7 @@
   })
   let note = ''
   video.addEventListener('playing', () => {
-    say(`${name} · playing with sound${note}`)
+    say(`${name} · playing with sound${note}${loopNote()}`)
     note = ''
   })
 
@@ -245,6 +245,16 @@
     const rest = style.getPropertyValue('--vscode-descriptionForeground').trim() || '#888'
     const progress = video.duration ? video.currentTime / video.duration : 0
     const bar = w / peaks.length
+    if (loopA !== null && video.duration) {
+      const x0 = (loopA / video.duration) * w
+      const x1 = ((loopB ?? loopA) / video.duration) * w
+      g.fillStyle = played
+      g.globalAlpha = 0.18
+      g.fillRect(x0, 0, Math.max(2, x1 - x0), h)
+      g.globalAlpha = 0.9
+      g.fillRect(x0 - 0.5, 0, 1, h)
+      if (loopB !== null) g.fillRect(x1 - 0.5, 0, 1, h)
+    }
     for (let i = 0; i < peaks.length; i++) {
       const x = i * bar
       const amp = Math.max(1, peaks[i] * (h - 4))
@@ -280,6 +290,61 @@
   video.addEventListener('seeked', redrawWave)
   new ResizeObserver(redrawWave).observe(document.body)
 
+  // A–B loop: A marks the start, B the end, and that part repeats until Esc. For reviewing one line of a film.
+  /** @type {number | null} */
+  let loopA = null
+  /** @type {number | null} */
+  let loopB = null
+  const clockTenths = (/** @type {number} */ t) => {
+    const m = Math.floor(t / 60)
+    return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`
+  }
+  const looping = () => loopA !== null && loopB !== null
+  function loopNote() {
+    return looping() ? ` · repeating ${clockTenths(/** @type {number} */ (loopA))}–${clockTenths(/** @type {number} */ (loopB))} · Esc stops` : ''
+  }
+  function markLoop(/** @type {'a' | 'b'} */ which) {
+    if (which === 'a') loopA = video.currentTime
+    else loopB = video.currentTime
+    if (loopA !== null && loopB !== null && loopB < loopA) [loopA, loopB] = [loopB, loopA]
+    if (loopA !== null && loopB !== null && loopB - loopA < 0.2) loopB = null
+    if (looping()) {
+      status.textContent = `${name}${loopNote()}`
+      video.currentTime = /** @type {number} */ (loopA)
+      video.play().catch(() => {})
+    } else {
+      const missing = loopA === null ? 'A for the start' : 'B for the end'
+      status.textContent = `${name} · loop point at ${clockTenths(/** @type {number} */ (loopA ?? loopB))} · press ${missing}`
+    }
+    redrawWave()
+  }
+  function clearLoop() {
+    if (loopA === null && loopB === null) return
+    loopA = loopB = null
+    status.textContent = `${name} · A–B loop off`
+    redrawWave()
+  }
+  // timeupdate fires only about four times a second, so the loop end is watched every frame while playing.
+  let watching = false
+  function keepInLoop() {
+    if (video.paused || !looping()) {
+      watching = false
+      return
+    }
+    if (video.currentTime >= /** @type {number} */ (loopB)) video.currentTime = /** @type {number} */ (loopA)
+    requestAnimationFrame(keepInLoop)
+  }
+  video.addEventListener('play', () => {
+    if (watching || !looping()) return
+    watching = true
+    requestAnimationFrame(keepInLoop)
+  })
+  video.addEventListener('ended', () => {
+    if (!looping()) return
+    video.currentTime = /** @type {number} */ (loopA)
+    video.play().catch(() => {})
+  })
+
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
   const FRAME = 1 / 30
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -310,6 +375,9 @@
       '[': () => setSpeed(-1),
       ']': () => setSpeed(1),
       '\\': () => { video.playbackRate = 1; setSpeed(0) },
+      a: () => markLoop('a'),
+      b: () => markLoop('b'),
+      Escape: clearLoop,
       r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
       p: () => void pictureInPicture(),
       o: popOut,

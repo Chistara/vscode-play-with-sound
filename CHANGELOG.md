@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows
 
 - A waveform under the player: the outline of the sound, the played part filled in, and a playhead. Click or drag
   on it to seek. It is read from the original file in the background and shown once ready.
+- A–B loop: press <kbd>A</kbd> at the start of a part and <kbd>B</kbd> at its end, and it repeats until
+  <kbd>Esc</kbd>. The part is shaded on the waveform. For reviewing one line of a film.
 
 ## [1.4.0] - 2026-12-10
 
