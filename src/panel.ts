@@ -8,7 +8,7 @@ export interface PanelDeps {
   /** The player page for a file, reachable from the user's machine. */
   playerUrl(file: string): Promise<string>
   /** The player page for `file` as this webview's HTML. */
-  webviewPlayer(webview: vscode.Webview, file: string): Promise<string>
+  webviewPlayer(webview: vscode.Webview, file: string, note?: string): Promise<string>
   /** The resource roots that page needs. */
   roots(file: string): vscode.Uri[]
   openInBrowser(file: string): Promise<boolean>
@@ -27,6 +27,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   private pending: string | undefined
   /** The file whose player the view's page holds; the page says «ready» after every load. */
   private loaded: string | undefined
+  private pendingNote: string | undefined
 
   constructor(private readonly deps: PanelDeps) {}
 
@@ -47,8 +48,9 @@ export class PanelProvider implements vscode.WebviewViewProvider {
         this.refresh()
         // Load a player only into the empty page: answering every «ready» reloaded the player forever.
         const next = this.pending ?? this.current
-        this.pending = undefined
-        if (next && next !== this.loaded) void this.play(next)
+        const note = this.pendingNote
+        this.pending = this.pendingNote = undefined
+        if (next && next !== this.loaded) void this.play(next, note)
       }
       if (m.type === 'play' && file) void this.play(file)
       if (m.type === 'browser' && file) void this.deps.openInBrowser(file)
@@ -72,11 +74,12 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     })
   }
 
-  /** Plays `file` in the panel, showing the panel first. */
-  async play(file: string): Promise<void> {
+  /** Plays `file` in the panel, showing the panel first; `note` is shown on the player once. */
+  async play(file: string, note?: string): Promise<void> {
     await this.deps.history.opened(file)
     if (!this.view) {
       this.pending = file
+      this.pendingNote = note
       await vscode.commands.executeCommand(`${PanelProvider.id}.focus`)
       return
     }
@@ -86,7 +89,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     try {
       const webview = this.view.webview
       webview.options = { enableScripts: true, localResourceRoots: this.deps.roots(file) }
-      webview.html = page(await this.deps.webviewPlayer(webview, file))
+      webview.html = page(await this.deps.webviewPlayer(webview, file, note))
       this.deps.log(`side panel: playing ${path.basename(file)}`)
     } catch (e) {
       this.deps.log(`side panel: cannot play ${file}: ${String(e)}`)

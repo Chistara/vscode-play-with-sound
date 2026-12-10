@@ -224,7 +224,9 @@
   video.addEventListener('loadedmetadata', resume)
   // Browsers start a fresh tab muted or paused; say how to start it rather than sit silently.
   video.addEventListener('canplay', () => {
-    if (video.paused && !video.ended) {
+    const handed = document.body.dataset.note
+    if (handed) say(handed)
+    else if (video.paused && !video.ended) {
       say(`${name}${note} · press Space or ▶ to play`)
     }
   }, { once: true })
@@ -257,6 +259,16 @@
     }
   }
   pipButton.addEventListener('click', () => void pictureInPicture())
+  // The extension hands a film that floats from an editor tab to the side panel when the tab closes.
+  const pipState = (/** @type {boolean} */ on) => post(`pip?on=${on ? 1 : 0}&t=${video.currentTime.toFixed(2)}`).catch(() => {})
+  video.addEventListener('enterpictureinpicture', () => {
+    tell('picture in picture: on')
+    pipState(true)
+  })
+  video.addEventListener('leavepictureinpicture', () => {
+    tell('picture in picture: off')
+    pipState(false)
+  })
 
   // Inside VS Code: one button sends the original to the user's own browser, at this moment.
   const webButton = /** @type {HTMLButtonElement} */ (document.getElementById('web'))

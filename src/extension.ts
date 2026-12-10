@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { COPY_DIR, type Copy, copyPath, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
 import { PlayerServer, pageHtml } from './server'
 import { Positions } from './positions'
+import { floatedWhenClosed, type FloatState } from './floating'
 import { History } from './history'
 import { PanelProvider } from './panel'
 
@@ -16,6 +17,8 @@ let positions: Positions
 let history: History
 let sidePanel: PanelProvider
 let version = ''
+/** Whether each file's film floats in picture in picture, and when that last changed. */
+const floating = new Map<string, FloatState>()
 let extensionUri: vscode.Uri
 
 function config() {
@@ -78,6 +81,10 @@ async function playerUrl(file: string): Promise<string> {
       },
       report: (line) => log.appendLine(`${path.basename(file)}: page: ${line}`),
       seen: (what) => log.appendLine(`${path.basename(file)}: the browser ${what === 'page' ? 'loaded the player' : 'is reading the file'}`),
+      pip: (on, t) => {
+        floating.set(file, { on, at: Date.now() })
+        log.appendLine(`${path.basename(file)}: picture in picture ${on ? 'on' : 'off'} at ${t.toFixed(1)} s`)
+      },
       resumeAt: () => positions.get(key) ?? 0,
       position: (t, duration) => {
         // The page reports every few seconds; the log keeps one line per half minute.
@@ -134,13 +141,14 @@ export function playerRoots(file: string): vscode.Uri[] {
  * resources (the one route every VS Code build plays), the script and style from the extension,
  * and the server's routes (details, waveform, frames, position) at their forwarded address.
  */
-export async function webviewPlayer(webview: vscode.Webview, file: string): Promise<string> {
+export async function webviewPlayer(webview: vscode.Webview, file: string, note?: string): Promise<string> {
   const api = await playerUrl(file)
   const asset = (n: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', n)).toString()
   return pageHtml(path.basename(file), {
     api,
     inside: true,
     version,
+    note,
     media: webview.asWebviewUri(vscode.Uri.file(file)).toString(),
     copyWebm: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'webm'))).toString(),
     copyMp4: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'mp4'))).toString(),
@@ -175,6 +183,13 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     let closed = false
     panel.onDidDispose(() => {
       closed = true
+      // Closing a tab ends its page and the floating film with it; the side panel, which stays
+      // open while files close, carries on from the same moment.
+      if (floatedWhenClosed(floating.get(file), Date.now())) {
+        floating.delete(file)
+        log.appendLine(`${name}: the tab closed while the film floated; continuing in the side panel`)
+        void sidePanel.play(file, 'The tab closed, so the film moved here. Press ⧉ (P) to float it again: from this panel it keeps floating while you switch and close files.')
+      }
     })
     const post = (m: unknown) => {
       if (!closed) void panel.webview.postMessage(m)
@@ -307,6 +322,9 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, new PlayerProvider(), {
       supportsMultipleEditorsPerDocument: true,
+      // Keep the page when its tab is hidden: otherwise switching tabs reloads it and stops the film,
+      // floating or not.
+      webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.commands.registerCommand('playWithSound.open', (uri?: vscode.Uri) => {
       const t = target(uri)

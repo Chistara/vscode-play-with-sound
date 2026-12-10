@@ -74,6 +74,8 @@ export interface Session {
   report?(line: string): void
   /** Told once when the browser loads the page and once when it starts reading the file. */
   seen?(what: 'page' | 'media'): void
+  /** Told when the film starts or stops floating in picture in picture. */
+  pip?(on: boolean, t: number): void
 }
 
 const escapeHtml = (s: string) =>
@@ -94,6 +96,8 @@ export interface PageParts {
   inside?: boolean
   /** The extension's version, logged by the page so a stale window shows in the log. */
   version?: string
+  /** A line the page shows once it has loaded. */
+  note?: string
 }
 
 export function pageHtml(name: string, parts: PageParts = {}): string {
@@ -106,6 +110,7 @@ export function pageHtml(name: string, parts: PageParts = {}): string {
     parts.copyMp4 ? `data-copy-mp4="${escapeHtml(parts.copyMp4)}"` : '',
     parts.inside ? 'data-inside="1"' : '',
     parts.version ? `data-version="${escapeHtml(parts.version)}"` : '',
+    parts.note ? `data-note="${escapeHtml(parts.note)}"` : '',
   ].filter(Boolean).join(' ')
   return `<!DOCTYPE html>
 <html lang="en">
@@ -255,6 +260,10 @@ export class PlayerServer {
     }
     if (route === 'report' && post) {
       session.report?.((url.searchParams.get('m') ?? '').slice(0, 400))
+      return void res.writeHead(204).end()
+    }
+    if (route === 'pip' && post) {
+      session.pip?.(url.searchParams.get('on') === '1', Number.isFinite(t) && t >= 0 ? t : 0)
       return void res.writeHead(204).end()
     }
     if (route === 'browser' && post && Number.isFinite(t) && t >= 0) {

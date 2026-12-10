@@ -76,6 +76,7 @@ describe('PlayerServer', () => {
     position: (t, d) => void calls.push(`position ${t} ${d}`),
     saveFrame: async (t) => (calls.push(`frame ${t}`), '/x/clip.frame.png'),
     seen: (what) => void seen.push(what),
+    pip: (on, t) => void calls.push(`pip ${on} ${t}`),
   }
   const seen: string[] = []
   afterAll(() => {
@@ -151,6 +152,15 @@ describe('PlayerServer', () => {
     calls.length = 0
     expect((await fetch(base + 'browser?t=12.5', { method: 'POST' })).status).toBe(204)
     expect(calls).toEqual(['browser 12.5'])
+  })
+
+  it('tells the extension when the film floats and stops floating', async () => {
+    const base = await server.open(session)
+    calls.length = 0
+    expect((await fetch(base + 'pip?on=1&t=4.5', { method: 'POST' })).status).toBe(204)
+    expect((await fetch(base + 'pip?on=0&t=9', { method: 'POST' })).status).toBe(204)
+    expect((await fetch(base + 'pip?on=1', { method: 'GET' })).status).not.toBe(204)
+    expect(calls).toEqual(['pip true 4.5', 'pip false 9'])
   })
 
   it('says once when the browser loads the page and reads the file', async () => {
