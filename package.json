@@ -116,12 +116,22 @@
         "command": "playWithSound.popOut",
         "title": "Move Player to a Floating Window",
         "category": "Play with Sound"
+      },
+      {
+        "command": "playWithSound.watchInBrowser",
+        "title": "Watch the Original in the Browser (Full Quality)",
+        "category": "Play with Sound"
       }
     ],
     "menus": {
       "explorer/context": [
         {
           "command": "playWithSound.open",
+          "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
+          "group": "navigation"
+        },
+        {
+          "command": "playWithSound.watchInBrowser",
           "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
           "group": "navigation"
         }
@@ -133,6 +143,10 @@
         },
         {
           "command": "playWithSound.popOut",
+          "when": "activeCustomEditorId == playWithSound.player"
+        },
+        {
+          "command": "playWithSound.watchInBrowser",
           "when": "activeCustomEditorId == playWithSound.player"
         }
       ]

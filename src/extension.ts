@@ -30,6 +30,7 @@ type FromPage =
   | { type: 'position'; t: number; duration: number }
   | { type: 'saveFrame'; t: number }
   | { type: 'caps'; caps: Caps }
+  | { type: 'browser'; t: number }
   | { type: 'undecodable' }
 
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
@@ -65,6 +66,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     panel.webview.onDidReceiveMessage((m: FromPage) => {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
       if (m.type === 'caps') gotCaps(m.caps)
+      if (m.type === 'browser') void watchInBrowser(file, m.t)
       // A last safety net: what the client claimed it decodes did not play, so remake the copy
       // in the format every Chromium decodes.
       if (m.type === 'undecodable' && delivered !== 'vp8') {
@@ -135,6 +137,24 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
       }
     }
     await deliver()
+  }
+}
+
+/**
+ * The best quality there is: the original bytes, unconverted, to the user's own browser, whose
+ * system decoders play H.264/AAC/HEVC in hardware. In a remote window the loopback port is
+ * forwarded to the user's machine, so the browser there streams with byte ranges and seeks freely.
+ */
+async function watchInBrowser(file: string, t = 0): Promise<void> {
+  try {
+    const local = await streams.register(file)
+    const external = await vscode.env.asExternalUri(vscode.Uri.parse(local))
+    const url = t > 1 ? `${external.toString(true)}#t=${t.toFixed(1)}` : external.toString(true)
+    log.appendLine(`watch in browser ${path.basename(file)} at ${t.toFixed(1)} s`)
+    if (!(await vscode.env.openExternal(vscode.Uri.parse(url, true)))) throw new Error('the browser did not open')
+  } catch (e) {
+    log.appendLine(`watch in browser failed: ${String(e)}`)
+    void vscode.window.showErrorMessage(`Play with Sound: could not open the browser (${e instanceof Error ? e.message : String(e)}).`)
   }
 }
 
@@ -209,6 +229,7 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
 <canvas id="wave" hidden title="Click or drag to seek"></canvas>
 <div id="info" hidden></div>
 <div id="status">${esc(name)}: preparing…</div>
+<div id="actions"><button id="web" type="button" title="The original file, unconverted, in your own browser: full quality, hardware decoding (W)">↗ Watch the original in the browser (full quality)</button></div>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`
@@ -239,6 +260,11 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(`Play with Sound: removed ${removed.length} cached copies.`)
     }),
     vscode.commands.registerCommand('playWithSound.showLog', () => log.show()),
+    vscode.commands.registerCommand('playWithSound.watchInBrowser', (uri?: vscode.Uri) => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab
+      const target = uri ?? (tab?.input instanceof vscode.TabInputCustom ? tab.input.uri : undefined)
+      if (target) void watchInBrowser(target.fsPath)
+    }),
     vscode.commands.registerCommand('playWithSound.popOut', () => {
       const tab = vscode.window.tabGroups.activeTabGroup.activeTab
       if (tab?.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE) {

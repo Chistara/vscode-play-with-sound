@@ -159,6 +159,13 @@
     video.pause()
     vscode.postMessage({ type: 'saveFrame', t: video.currentTime })
   }
+  // The original file in the user's own browser: full quality, hardware decoding, no conversion.
+  const watchInBrowser = () => vscode.postMessage({ type: 'browser', t: video.currentTime || 0 })
+  const webButton = /** @type {HTMLButtonElement} */ (document.getElementById('web'))
+  webButton.addEventListener('click', () => {
+    video.pause()
+    watchInBrowser()
+  })
   frameButton.addEventListener('click', saveFrame)
   pipButton.addEventListener('click', () => void pictureInPicture())
   popButton.addEventListener('click', popOut)
@@ -375,7 +382,8 @@
     status.textContent = `${name} · speed ${video.playbackRate}×`
   }
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || video.hidden) return
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (video.hidden && e.key !== 'w') return
     const actions = /** @type {Record<string, () => void>} */ ({
       ' ': () => (video.paused ? video.play().catch(() => {}) : video.pause()),
       k: () => (video.paused ? video.play().catch(() => {}) : video.pause()),
@@ -399,6 +407,7 @@
       r: () => { video.loop = !video.loop; status.textContent = `${name} · loop ${video.loop ? 'on' : 'off'}` },
       p: () => void pictureInPicture(),
       o: popOut,
+      w: () => { video.pause(); watchInBrowser() },
       s: saveFrame,
       g: cycleZones,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),

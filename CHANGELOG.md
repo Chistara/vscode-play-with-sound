@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Watch the original in the browser (full quality)**: a button, the <kbd>W</kbd> key, an Explorer menu item and
+  a command. The original file goes unconverted to your own browser, whose system decoders play H.264, AAC and
+  HEVC in hardware: original quality, instant start, seeking anywhere. In a remote window the port is forwarded
+  to your machine. It continues from where the player was.
+
 ### Fixed
 
 - Films no longer fail with "cannot decode (code 4)" on VS Code builds without VP9 and Opus (seen on VS Code

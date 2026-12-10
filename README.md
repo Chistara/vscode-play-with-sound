@@ -26,6 +26,8 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
 - **Works in Remote - SSH, WSL, containers and Codespaces.** The conversion runs where the files are. If the
   webview cannot stream the file in your setup, the player falls back to a private loopback stream, then to an
   in-memory copy.
+- **Full quality in one key.** <kbd>W</kbd> sends the original file, unconverted, to your own browser, which
+  decodes H.264, AAC and HEVC in hardware. Works through Remote - SSH, where the port is forwarded to you.
 - **Window in window.** Float the film in picture-in-picture, or move the player into its own always-on-top
   window, and keep watching while you work.
 - **Shows what the file is.** A strip under the player gives the original's resolution, frame rate, codecs, sample
@@ -96,6 +98,7 @@ Files VS Code can already play (`.webm`, `.mp3`, `.wav`, …) work without ffmpe
 | <kbd>O</kbd> | Floating window, always on top |
 | <kbd>S</kbd> | Save this frame as a PNG |
 | <kbd>G</kbd> | Phone safe areas (vertical films): off → Story → Reels / Shorts |
+| <kbd>W</kbd> | Watch the original in your browser, full quality, no conversion |
 | <kbd>A</kbd> / <kbd>B</kbd> | Mark the start / end of a part to repeat (A–B loop) |
 | <kbd>Esc</kbd> | Stop the A–B loop |
 

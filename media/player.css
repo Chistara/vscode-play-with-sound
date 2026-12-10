@@ -44,6 +44,10 @@ video {
   padding-top: 8px;
 }
 
+#actions {
+  padding-top: 8px;
+}
+
 #tools[hidden] {
   display: none;
 }
