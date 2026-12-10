@@ -3,18 +3,19 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] - 2026-12-10
+## [2.0.1] - 2026-12-10
 
 ### Changed
 
-- **One player, inside VS Code or in your browser.** The player is now a page served from a private loopback
-  server: the editor tab shows it in a frame, and *↗ Original in browser* (<kbd>W</kbd>) opens the same page in
-  your own browser, which plays the original at full quality with hardware decoding.
-- **Plays at once, even when VS Code cannot decode the file.** The page checks the file's codecs against what its
-  player decodes. It plays the original when it can. Otherwise it plays a VP8 + Vorbis copy (the one pair every
-  VS Code build decodes; some lack H.264, AAC, VP9 and Opus) **while ffmpeg is still writing it**, starting in
-  under a second, then switches to the finished copy at the same moment so you can seek anywhere.
-- Copies are made about 60 times faster: libvpx's VP8 encoder, given no thread count, spent ~15× the CPU.
+- **One player, inside VS Code or in your browser.** The editor tab plays the file itself; *↗ Original in browser*
+  (<kbd>W</kbd>) opens the same player in your own browser, which plays the original at full quality with hardware
+  decoding.
+- **Plays inside VS Code even when its player lacks the codec.** VS Code's player has H.264 but no AAC, and some
+  builds have no VP9 or Opus. The player checks the file's codecs against what it decodes and plays the original
+  when it can. Otherwise it plays a copy that **keeps the H.264 picture untouched and swaps only the sound to MP3**
+  (about a second for a short film; other video is turned into H.264 first), then falls back to VP8 + Vorbis, each
+  tried as a file and then from memory. Reopening the file is instant.
+- Every step the player takes is written to the *Play with Sound* output channel, with the extension's version.
 
 ### Added
 
@@ -86,5 +87,6 @@ First public release.
 - A custom editor for `.mp4`, `.mov`, `.m4v`, `.mkv`, `.avi`, `.m4a` and `.aac` that plays a VP9/Opus WebM copy
   made with ffmpeg, once per file version, with conversion progress and a self-pruning cache.
 
+[2.0.1]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v2.0.1
 [1.4.0]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v1.3.0

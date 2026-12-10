@@ -21,9 +21,9 @@ nothing at all. Converting the file works around it, but costs time and quality.
 ## What this extension does
 
 - **Plays inside VS Code.** Open a media file and it plays in the editor tab, with sound. When VS Code's player can
-  decode the original, it plays the original. When it cannot, Play with Sound makes a VP8 + Vorbis copy with your
-  own `ffmpeg` and **starts playing within a second, while the copy is being written**. When the copy is done,
-  the player switches to it at the same moment, and you can seek anywhere. Reopening the file is instant.
+  decode the original, it plays the original. When it cannot, Play with Sound makes a copy with your own `ffmpeg` that
+  **keeps the original H.264 picture and swaps only the sound to MP3** (about a second for a short film), and
+  plays that. Reopening the file is instant.
 - **A side panel with your history.** The Play with Sound icon in the Activity Bar opens a panel with the player,
   every file you played and how far you got (click to continue), and where media should open. Drag it to the
   right-hand side bar to keep it beside your editor.
@@ -119,11 +119,12 @@ browser, need neither.
 
 1. Opening a file starts a small HTTP server in the extension host, on `127.0.0.1` with a random port, and
    registers the file under a random token. `vscode.env.asExternalUri` makes it reachable from your machine.
-2. The editor tab shows the player page in a frame, the way VS Code's Simple Browser shows pages.
-3. The page asks for the file's codecs (`ffprobe`) and checks what its player decodes. It plays the original
-   (`media`, served with byte ranges) when it can; otherwise it plays `copy`, a VP8 + Vorbis copy that the server
-   streams while ffmpeg writes it, then switches to the finished copy. Copies live in `~/.cache/play-with-sound`
-   for 7 days, up to 3 GB.
+2. The editor tab is a webview that loads the original and its copies as its own resources, the route VS Code's
+   own media preview uses; the page reaches the server's routes at their forwarded address.
+3. The page asks for the file's codecs (`ffprobe`) and checks what its player decodes. It plays the original when
+   it can; otherwise an H.264 + MP3 copy (the H.264 stream copied untouched, or encoded when the source is not
+   H.264), then a VP8 + Vorbis copy, each as a file and then from memory. In the browser the server streams the
+   copy while ffmpeg writes it. Copies live in `~/.cache/play-with-sound` for 7 days, up to 3 GB.
 4. The page also asks for the waveform, the saved position, and posts frames to save.
 
 ## Troubleshooting

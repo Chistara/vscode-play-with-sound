@@ -2,7 +2,7 @@
   "name": "play-with-sound",
   "displayName": "Play with Sound",
   "description": "Watch and hear .mp4, .mov, .mkv, .m4a and other media inside VS Code, or in your own browser at full quality. Frame stepping, A–B loops, a waveform, saved frames and phone safe areas. Works over Remote - SSH.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "publisher": "chistara",
   "author": "Chistara (hoghogh.ai)",
   "license": "MIT",
