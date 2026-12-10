@@ -3,11 +3,14 @@ import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
 import { DEFAULT_CACHE_DIR, describe, formatDetails, playableCopy, playsNatively, pruneCache } from './core'
 import { FileStreamServer } from './stream'
+import { Positions } from './positions'
+import * as fs from 'node:fs'
 
 const VIEW_TYPE = 'playWithSound.player'
 
 let log: vscode.OutputChannel
 const streams = new FileStreamServer()
+let positions: Positions
 
 function config() {
   const c = vscode.workspace.getConfiguration('playWithSound')
@@ -21,7 +24,10 @@ function config() {
 }
 
 /** Messages the player page sends to the extension. */
-type FromPage = { type: 'log'; text: string } | { type: 'popOut' }
+type FromPage =
+  | { type: 'log'; text: string }
+  | { type: 'popOut' }
+  | { type: 'position'; t: number; duration: number }
 
 class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(private readonly extensionUri: vscode.Uri) {}
@@ -35,6 +41,8 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     const name = path.basename(file)
     const media = vscode.Uri.joinPath(this.extensionUri, 'media')
     log.appendLine(`open ${file}`)
+    const stat = fs.statSync(file)
+    const positionKey = `${file}\0${stat.size}\0${stat.mtimeMs}`
     panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [media, vscode.Uri.file(DEFAULT_CACHE_DIR), vscode.Uri.file(path.dirname(file))],
@@ -42,6 +50,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
     panel.webview.onDidReceiveMessage((m: FromPage) => {
       if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
       if (m.type === 'popOut') void popOut(panel)
+      if (m.type === 'position') void positions.set(positionKey, m.t, m.duration)
     })
     // The forwarded origin of the loopback stream is known before any file is registered, so the
     // page's Content Security Policy can name exactly it.
@@ -77,7 +86,7 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
         const local = await streams.register(target)
         sources.push((await vscode.env.asExternalUri(vscode.Uri.parse(local))).toString(true))
       }
-      post({ type: 'ready', sources })
+      post({ type: 'ready', sources, resumeAt: positions.get(positionKey) })
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e)
       log.appendLine(`error ${name}: ${e instanceof Error ? e.stack : text}`)
@@ -148,6 +157,7 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
 
 export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel('Play with Sound')
+  positions = new Positions(context.globalState)
   context.subscriptions.push(log, { dispose: () => streams.dispose() })
   try {
     const { maxDays, maxBytes } = config()

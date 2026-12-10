@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
   top (VS Code 1.86+). Also the command *Play with Sound: Move Player to a Floating Window*.
 - An info strip under the player describes the original file: resolution, frame rate, video and audio codecs,
   sample rate and channels, length, size and bit rate, or that it has no sound track.
+- Files resume where you left them (not in the first or last 5 seconds); a changed file starts from the beginning.
+  The last 200 files are remembered.
 
 ## [1.3.0] - 2026-12-10
 

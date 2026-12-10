@@ -29,6 +29,7 @@ in VS Code, or in any extension built on its player, and you get a silent pictur
   window, and keep watching while you work.
 - **Shows what the file is.** A strip under the player gives the original's resolution, frame rate, codecs, sample
   rate, length, size and bit rate, and says plainly when a film has no sound track.
+- **Resumes where you stopped.** Reopen a long recording and it continues from where you left it.
 - **Keeps its cache small.** Copies unused for 7 days, or past 3 GB, are removed. Both limits are settings.
 - **Is private.** Nothing leaves your machine: there is no network access, telemetry or upload.
 

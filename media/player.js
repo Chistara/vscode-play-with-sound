@@ -11,6 +11,7 @@
 
   /** @type {string[]} */
   let sources = []
+  let resumeAt = 0
   let index = -1
   let triedBlob = false
 
@@ -89,7 +90,34 @@
     }
     next()
   })
-  video.addEventListener('playing', () => say(`${name} · playing with sound`))
+  let note = ''
+  video.addEventListener('playing', () => {
+    say(`${name} · playing with sound${note}`)
+    note = ''
+  })
+
+  // Resume where the file was left; report the position every few seconds and on pause.
+  const clock = (/** @type {number} */ t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+  video.addEventListener('loadedmetadata', () => {
+    if (resumeAt > 0 && resumeAt < video.duration) {
+      video.currentTime = resumeAt
+      note = ` · resumed at ${clock(resumeAt)} (Home: from the start)`
+      status.textContent = `${name}${note}`
+      resumeAt = 0
+    }
+  })
+  let lastSent = 0
+  const report = () => {
+    if (!video.duration || Math.abs(video.currentTime - lastSent) < 1) return
+    lastSent = video.currentTime
+    vscode.postMessage({ type: 'position', t: video.currentTime, duration: video.duration })
+  }
+  video.addEventListener('timeupdate', () => {
+    if (Math.abs(video.currentTime - lastSent) >= 5) report()
+  })
+  video.addEventListener('pause', report)
+  video.addEventListener('ended', report)
+  window.addEventListener('pagehide', report)
 
   // Window in window: the browser's picture-in-picture where the client allows it, otherwise the
   // extension moves the player into a floating VS Code window that stays on top.
@@ -167,6 +195,7 @@
     if (m.type === 'progress') status.textContent = `${name}: making a copy with sound… ${m.pct}%`
     if (m.type === 'ready') {
       sources = m.sources
+      resumeAt = typeof m.resumeAt === 'number' ? m.resumeAt : 0
       next()
     }
     if (m.type === 'error') say(`${name}: could not make a copy with sound: ${m.text}`)
