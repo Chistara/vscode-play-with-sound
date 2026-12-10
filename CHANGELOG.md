@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [1.3.0] - 2026-12-10
+
+First public release.
+
+### Added
+- A loopback stream fallback: when the webview cannot stream the file (seen in Remote - SSH as player error
+  code 4), the file is served from `127.0.0.1` with byte ranges, under a random token, and forwarded by VS Code.
+- An in-memory fallback for files up to 300 MB, after the two streaming routes.
+- When every route fails, the log reports which formats the client decodes and what each route returned.
+- Settings for the ffmpeg and ffprobe paths, an optional systemd slice, and the cache limits.
+- Commands: *Clear Converted Copies* and *Show Log*.
+- The player follows the VS Code colour theme.
+
+### Changed
+- The player script and style are separate files, loaded under a strict Content Security Policy.
+
+## [1.2.0] - 2026-12-10
+
+### Added
+- After a player error, the page logs a diagnosis and retries from an in-memory copy.
+
+## [1.1.0] - 2026-12-10
+
+### Added
+- `.webm`, `.mp3`, `.wav`, `.ogg`, `.opus` and `.flac` open in the player and play directly, without conversion.
+- Errors show on the page and in the *Play with Sound* output channel, instead of a blank page.
+- Explorer context menu: *Open with Play with Sound*.
+
+## [1.0.0] - 2026-12-10
+
+### Added
+- A custom editor for `.mp4`, `.mov`, `.m4v`, `.mkv`, `.avi`, `.m4a` and `.aac` that plays a VP9/Opus WebM copy
+  made with ffmpeg, once per file version, with conversion progress and a self-pruning cache.
+
+[1.3.0]: https://github.com/Chistara/vscode-play-with-sound/releases/tag/v1.3.0

@@ -1,0 +1,33 @@
+name: Bug report
+description: A file does not play, plays without sound, or the extension misbehaves.
+labels: [bug]
+body:
+  - type: input
+    id: vscode
+    attributes:
+      label: VS Code version and connection
+      placeholder: "1.150.0, Remote - SSH to Ubuntu 24.04"
+    validations:
+      required: true
+  - type: input
+    id: ffmpeg
+    attributes:
+      label: ffmpeg version (on the machine where the files are)
+      placeholder: "ffmpeg version 6.1.1"
+  - type: input
+    id: file
+    attributes:
+      label: File type and codecs
+      placeholder: ".mp4, H.264 + AAC (ffprobe output welcome)"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Run «Play with Sound: Show Log» and paste the lines for the file, including any «diagnose:» line."
+      render: text

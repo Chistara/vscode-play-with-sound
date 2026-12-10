@@ -1,0 +1,139 @@
+import * as vscode from 'vscode'
+import { randomBytes } from 'node:crypto'
+import * as path from 'node:path'
+import { DEFAULT_CACHE_DIR, playableCopy, playsNatively, pruneCache } from './core'
+import { FileStreamServer } from './stream'
+
+const VIEW_TYPE = 'playWithSound.player'
+
+let log: vscode.OutputChannel
+const streams = new FileStreamServer()
+
+function config() {
+  const c = vscode.workspace.getConfiguration('playWithSound')
+  return {
+    ffmpegPath: c.get<string>('ffmpegPath') || 'ffmpeg',
+    ffprobePath: c.get<string>('ffprobePath') || 'ffprobe',
+    slice: c.get<string>('systemdSlice') || '',
+    maxDays: c.get<number>('cache.maxDays') ?? 7,
+    maxBytes: (c.get<number>('cache.maxSizeGB') ?? 3) * 1024 ** 3,
+  }
+}
+
+/** Messages the player page sends to the extension. */
+type FromPage = { type: 'log'; text: string }
+
+class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
+  constructor(private readonly extensionUri: vscode.Uri) {}
+
+  openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
+    return { uri, dispose() {} }
+  }
+
+  async resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): Promise<void> {
+    const file = document.uri.fsPath
+    const name = path.basename(file)
+    const media = vscode.Uri.joinPath(this.extensionUri, 'media')
+    log.appendLine(`open ${file}`)
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [media, vscode.Uri.file(DEFAULT_CACHE_DIR), vscode.Uri.file(path.dirname(file))],
+    }
+    panel.webview.onDidReceiveMessage((m: FromPage) => {
+      if (m.type === 'log') log.appendLine(`${name}: ${m.text}`)
+    })
+    // The forwarded origin of the loopback stream is known before any file is registered, so the
+    // page's Content Security Policy can name exactly it.
+    let streamOrigin = ''
+    try {
+      const external = await vscode.env.asExternalUri(vscode.Uri.parse(await streams.origin()))
+      streamOrigin = `${external.scheme}://${external.authority}`
+    } catch (e) {
+      log.appendLine(`stream fallback unavailable: ${String(e)}`)
+    }
+    panel.webview.html = page(panel.webview, media, name, streamOrigin)
+    const post = (m: unknown) => void panel.webview.postMessage(m)
+
+    try {
+      let target = file
+      if (!playsNatively(file)) {
+        const c = config()
+        target = await playableCopy(file, {
+          ...c,
+          onProgress: (f) => post({ type: 'progress', pct: Math.round(f * 100) }),
+        })
+        log.appendLine(`copy ready ${target}`)
+      }
+      // Two ways to the same bytes: the webview resource loader, and a forwarded loopback stream
+      // for setups where the first cannot feed a media element (the page tries them in order).
+      const sources = [panel.webview.asWebviewUri(vscode.Uri.file(target)).toString()]
+      if (streamOrigin) {
+        const local = await streams.register(target)
+        sources.push((await vscode.env.asExternalUri(vscode.Uri.parse(local))).toString(true))
+      }
+      post({ type: 'ready', sources })
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e)
+      log.appendLine(`error ${name}: ${e instanceof Error ? e.stack : text}`)
+      post({ type: 'error', text })
+    }
+  }
+}
+
+function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOrigin: string): string {
+  const nonce = randomBytes(16).toString('hex')
+  const script = webview.asWebviewUri(vscode.Uri.joinPath(media, 'player.js'))
+  const style = webview.asWebviewUri(vscode.Uri.joinPath(media, 'player.css'))
+  const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string)
+  const csp = [
+    "default-src 'none'",
+    `media-src ${webview.cspSource} blob: ${streamOrigin}`.trim(),
+    `connect-src ${webview.cspSource} ${streamOrigin}`.trim(),
+    `style-src ${webview.cspSource}`,
+    `script-src 'nonce-${nonce}'`,
+  ].join('; ')
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<link rel="stylesheet" href="${style}">
+</head>
+<body data-name="${esc(name)}">
+<video id="player" controls hidden></video>
+<div id="status">${esc(name)}: preparing…</div>
+<script nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  log = vscode.window.createOutputChannel('Play with Sound')
+  context.subscriptions.push(log, { dispose: () => streams.dispose() })
+  try {
+    const { maxDays, maxBytes } = config()
+    const removed = pruneCache(DEFAULT_CACHE_DIR, { maxDays, maxBytes })
+    if (removed.length) log.appendLine(`cache: removed ${removed.length} old copies`)
+  } catch (e) {
+    log.appendLine(`cache prune failed: ${String(e)}`)
+  }
+  context.subscriptions.push(
+    vscode.window.registerCustomEditorProvider(VIEW_TYPE, new PlayerProvider(context.extensionUri), {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: true,
+    }),
+    vscode.commands.registerCommand('playWithSound.open', (uri?: vscode.Uri) => {
+      const target = uri ?? vscode.window.activeTextEditor?.document.uri
+      if (target) void vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE)
+    }),
+    vscode.commands.registerCommand('playWithSound.clearCache', async () => {
+      const removed = pruneCache(DEFAULT_CACHE_DIR, { maxDays: 0, maxBytes: 0 })
+      void vscode.window.showInformationMessage(`Play with Sound: removed ${removed.length} cached copies.`)
+    }),
+    vscode.commands.registerCommand('playWithSound.showLog', () => log.show()),
+  )
+}
+
+export function deactivate(): void {
+  streams.dispose()
+}
