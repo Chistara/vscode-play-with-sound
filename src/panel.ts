@@ -25,11 +25,14 @@ export class PanelProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined
   private current: string | undefined
   private pending: string | undefined
+  /** The file whose player the view's page holds; the page says «ready» after every load. */
+  private loaded: string | undefined
 
   constructor(private readonly deps: PanelDeps) {}
 
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
     this.view = view
+    this.loaded = undefined
     view.webview.options = { enableScripts: true, localResourceRoots: [] }
     view.webview.html = page(undefined)
     view.onDidDispose(() => {
@@ -42,9 +45,10 @@ export class PanelProvider implements vscode.WebviewViewProvider {
       const file = m.file
       if (m.type === 'ready') {
         this.refresh()
+        // Load a player only into the empty page: answering every «ready» reloaded the player forever.
         const next = this.pending ?? this.current
         this.pending = undefined
-        if (next) void this.play(next)
+        if (next && next !== this.loaded) void this.play(next)
       }
       if (m.type === 'play' && file) void this.play(file)
       if (m.type === 'browser' && file) void this.deps.openInBrowser(file)
@@ -78,6 +82,7 @@ export class PanelProvider implements vscode.WebviewViewProvider {
     }
     this.view.show(true)
     this.current = file
+    this.loaded = file
     try {
       const webview = this.view.webview
       webview.options = { enableScripts: true, localResourceRoots: this.deps.roots(file) }
