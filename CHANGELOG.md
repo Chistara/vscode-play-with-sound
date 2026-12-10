@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   The last 200 files are remembered.
 - *Save frame* (<kbd>S</kbd>) writes the current frame of the original file as a full-resolution PNG next to it,
   named by its time (`film.frame-00-12.346.png`).
+- *Safe areas* (<kbd>G</kbd>) for vertical 9:16 films: shades what a phone app's own interface covers and outlines
+  the area where text stays readable. *Story* is measured from iPhone 16 Pro screenshots of Instagram Stories;
+  *Reels / Shorts* is marked as an estimate.
 
 ## [1.3.0] - 2026-12-10
 

@@ -21,6 +21,23 @@ video {
   background: #000;
 }
 
+#stage {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+
+#zones {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+#zones[hidden] {
+  display: none;
+}
+
 #tools {
   display: flex;
   gap: 8px;

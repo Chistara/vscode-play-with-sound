@@ -150,6 +150,81 @@
     if (!video.videoWidth) pipButton.hidden = frameButton.hidden = true
   })
 
+  // Phone safe areas over a vertical (9:16) film: what the app's own interface covers, and where
+  // text stays readable. On a 1080 × 1920 frame. Story is measured from iPhone 16 Pro screenshots of
+  // Instagram Stories; Reels/Shorts is an estimate (no platform publishes one for organic posts).
+  const ZONES = [
+    {
+      id: 'Story',
+      estimated: false,
+      text: { x0: 64, y0: 200, x1: 1016, y1: 1840 },
+      covers: [
+        { label: 'progress bar, name, close', x0: 0, y0: 0, x1: 1080, y1: 200 },
+        { label: 'mute', x0: 960, y0: 1800, x1: 1080, y1: 1920 },
+      ],
+    },
+    {
+      id: 'Reels / Shorts',
+      estimated: true,
+      text: { x0: 64, y0: 200, x1: 930, y1: 1440 },
+      covers: [
+        { label: 'top bar', x0: 0, y0: 0, x1: 1080, y1: 200 },
+        { label: 'caption and buttons', x0: 0, y0: 1440, x1: 1080, y1: 1920 },
+        { label: 'button rail', x0: 930, y0: 200, x1: 1080, y1: 1440 },
+      ],
+    },
+  ]
+  const zonesCanvas = /** @type {HTMLCanvasElement} */ (document.getElementById('zones'))
+  const safeButton = /** @type {HTMLButtonElement} */ (document.getElementById('safe'))
+  let zoneIndex = -1
+  const isVertical = () => video.videoWidth > 0 && Math.abs(video.videoWidth / video.videoHeight - 9 / 16) < 0.02
+
+  function drawZones() {
+    const zone = ZONES[zoneIndex]
+    zonesCanvas.hidden = !zone
+    safeButton.textContent = `▯ Safe areas: ${zone ? zone.id + (zone.estimated ? ' (estimated)' : '') : 'off'}`
+    if (!zone) return
+    const ratio = window.devicePixelRatio || 1
+    const w = video.clientWidth
+    const h = video.clientHeight
+    zonesCanvas.style.width = `${w}px`
+    zonesCanvas.style.height = `${h}px`
+    zonesCanvas.width = Math.round(w * ratio)
+    zonesCanvas.height = Math.round(h * ratio)
+    const g = /** @type {CanvasRenderingContext2D} */ (zonesCanvas.getContext('2d'))
+    g.scale((w * ratio) / 1080, (h * ratio) / 1920)
+    g.font = '600 30px system-ui, sans-serif'
+    g.textBaseline = 'top'
+    for (const c of zone.covers) {
+      g.fillStyle = 'rgba(220, 40, 60, 0.30)'
+      g.fillRect(c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0)
+      g.fillStyle = 'rgba(255, 255, 255, 0.9)'
+      // Each cover's label in its top-left corner; the top band's label goes to the top so the
+      // text-area label can sit at its foot.
+      g.fillText(c.label, c.x0 + 16, c.y0 + 14, c.x1 - c.x0 - 32)
+    }
+    const t = zone.text
+    g.setLineDash([18, 12])
+    g.lineWidth = 4
+    g.strokeStyle = 'rgba(80, 230, 140, 0.95)'
+    g.strokeRect(t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0)
+    g.setLineDash([])
+    // The label sits just above the box, over the covered band, never over the film's own content.
+    g.fillStyle = 'rgba(80, 230, 140, 0.95)'
+    g.textBaseline = 'bottom'
+    g.fillText(`text area · ${zone.id}${zone.estimated ? ' · estimated' : ''}`, t.x0 + 4, t.y0 - 10, t.x1 - t.x0 - 8)
+  }
+  const cycleZones = () => {
+    if (!isVertical()) return
+    zoneIndex = zoneIndex + 1 >= ZONES.length ? -1 : zoneIndex + 1
+    drawZones()
+  }
+  safeButton.addEventListener('click', cycleZones)
+  video.addEventListener('loadedmetadata', () => {
+    safeButton.hidden = !isVertical()
+  })
+  new ResizeObserver(() => zoneIndex >= 0 && drawZones()).observe(video)
+
   // Keyboard: the shortcuts of the common web players, plus frame stepping for review work.
   const FRAME = 1 / 30
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -184,6 +259,7 @@
       p: () => void pictureInPicture(),
       o: popOut,
       s: saveFrame,
+      g: cycleZones,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
     })
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1

@@ -158,11 +158,12 @@ function page(webview: vscode.Webview, media: vscode.Uri, name: string, streamOr
 <link rel="stylesheet" href="${style}">
 </head>
 <body data-name="${esc(name)}">
-<video id="player" controls hidden></video>
+<div id="stage"><video id="player" controls hidden></video><canvas id="zones" hidden></canvas></div>
 <div id="tools" hidden>
   <button id="pip" type="button" title="Picture in picture (P)">⧉ Picture in picture</button>
   <button id="pop" type="button" title="Floating window, always on top (O)">⇱ Floating window</button>
   <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)">▣ Save frame</button>
+  <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden>▯ Safe areas: off</button>
 </div>
 <div id="info" hidden></div>
 <div id="status">${esc(name)}: preparing…</div>
