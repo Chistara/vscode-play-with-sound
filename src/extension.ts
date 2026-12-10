@@ -15,6 +15,7 @@ let server: PlayerServer
 let positions: Positions
 let history: History
 let sidePanel: PanelProvider
+let version = ''
 let extensionUri: vscode.Uri
 
 function config() {
@@ -139,6 +140,7 @@ export async function webviewPlayer(webview: vscode.Webview, file: string): Prom
   return pageHtml(path.basename(file), {
     api,
     inside: true,
+    version,
     media: webview.asWebviewUri(vscode.Uri.file(file)).toString(),
     copyWebm: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'webm'))).toString(),
     copyMp4: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'mp4'))).toString(),
@@ -275,6 +277,7 @@ function card(name: string): string {
 export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel('Play with Sound')
   extensionUri = context.extensionUri
+  version = String(context.extension.packageJSON.version ?? '')
   server = new PlayerServer(vscode.Uri.joinPath(context.extensionUri, 'media').fsPath)
   positions = new Positions(context.globalState)
   history = new History(context.globalState)

@@ -92,6 +92,8 @@ export interface PageParts {
   csp?: string
   /** True when the page is a VS Code editor tab or panel. */
   inside?: boolean
+  /** The extension's version, logged by the page so a stale window shows in the log. */
+  version?: string
 }
 
 export function pageHtml(name: string, parts: PageParts = {}): string {
@@ -103,6 +105,7 @@ export function pageHtml(name: string, parts: PageParts = {}): string {
     parts.copyWebm ? `data-copy-webm="${escapeHtml(parts.copyWebm)}"` : '',
     parts.copyMp4 ? `data-copy-mp4="${escapeHtml(parts.copyMp4)}"` : '',
     parts.inside ? 'data-inside="1"' : '',
+    parts.version ? `data-version="${escapeHtml(parts.version)}"` : '',
   ].filter(Boolean).join(' ')
   return `<!DOCTYPE html>
 <html lang="en">

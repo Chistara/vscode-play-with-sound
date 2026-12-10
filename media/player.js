@@ -22,7 +22,7 @@
   const tell = (/** @type {string} */ m) => {
     post(`report?m=${encodeURIComponent(m)}`).catch(() => {})
   }
-  tell(`loaded in ${document.body.dataset.inside === '1' ? 'VS Code' : 'a browser'} · ${navigator.userAgent.replace(/^.*?\) /, '')}`)
+  tell(`loaded in ${document.body.dataset.inside === '1' ? 'VS Code' : 'a browser'} · version ${document.body.dataset.version || '?'} · ${navigator.userAgent.replace(/^.*?\) /, '')}`)
   for (const ev of ['loadedmetadata', 'canplay', 'playing', 'waiting', 'stalled', 'ended']) {
     video.addEventListener(ev, () => tell(`${ev} at ${video.currentTime.toFixed(1)} s · src ${video.currentSrc.split('/').pop()} · ready ${video.readyState} · net ${video.networkState}`))
   }
