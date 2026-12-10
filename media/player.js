@@ -17,29 +17,98 @@
 
   video.addEventListener('error', () => {
     const code = video.error ? video.error.code : 0
+    // The original did not decode after all: fall back to the copy.
+    if (!usingCopy && (code === 3 || code === 4)) return void useCopy()
     say(code === 4
       ? `${name}: this browser cannot decode this file (code 4). Try Safari or Chrome; .avi and some .mkv files play in neither.`
       : `${name}: the file could not be loaded (code ${code}). Is VS Code still open?`)
   })
   video.addEventListener('playing', () => {
-    say(`${name} · playing the original${note}${loopNote()}`)
+    const what = usingCopy ? 'playing a copy VS Code can decode (↗ for the original)' : 'playing the original'
+    say(`${name} · ${what}${note}${loopNote()}`)
     note = ''
   })
   video.addEventListener('pause', () => {
     if (!video.ended) say(`${name} · paused at ${clock(video.currentTime)}${loopNote()}`)
   })
 
-  // What the file is, and where it was left.
+  // Inside VS Code (the page in an editor tab) or in the user's own browser.
+  const inside = new URLSearchParams(location.search).get('in') === 'vscode'
+
+  // Can this player decode the original? Browsers can (H.264, AAC, HEVC); some VS Code builds
+  // decode only VP8 and Vorbis. Codec names are ffprobe's.
+  const can = (/** @type {string} */ t) => video.canPlayType(t) !== ''
+  /** @type {Record<string, string>} */
+  const VIDEO = {
+    h264: 'video/mp4; codecs="avc1.640028"',
+    hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+    vp9: 'video/webm; codecs="vp9"',
+    vp8: 'video/webm; codecs="vp8"',
+    av1: 'video/mp4; codecs="av01.0.05M.08"',
+  }
+  /** @type {Record<string, string>} */
+  const AUDIO = {
+    aac: 'audio/mp4; codecs="mp4a.40.2"',
+    mp3: 'audio/mpeg',
+    opus: 'audio/webm; codecs="opus"',
+    vorbis: 'audio/webm; codecs="vorbis"',
+    flac: 'audio/flac',
+  }
+  function playsOriginal(/** @type {{ videoCodec: string | null, audioCodec: string | null }} */ d) {
+    const v = d.videoCodec
+    const a = d.audioCodec
+    const okVideo = !v || Boolean(VIDEO[v] && can(VIDEO[v]))
+    const okAudio = !a || (a.startsWith('pcm_') ? can('audio/wav') : Boolean(AUDIO[a] && can(AUDIO[a])))
+    return okVideo && okAudio
+  }
+
+  // The copy: VP8 + Vorbis, played while it is written, then swapped for the finished file (which
+  // can be sought anywhere) at the same moment.
+  let usingCopy = false
+  let pendingResume = 0
+  async function useCopy() {
+    if (usingCopy) return
+    usingCopy = true
+    try {
+      const first = await (await fetch('copy-status?wait=0')).json()
+      video.src = 'copy'
+      video.play().catch(() => {})
+      if (first.ready) return
+      pendingResume = resumeAt
+      resumeAt = 0
+      for (;;) {
+        say(`${name} · converting for this player, ${Math.round(first.progress * 100)}% · playing as it converts`)
+        const d = await (await fetch('copy-status')).json()
+        first.progress = d.progress
+        if (d.ready) break
+      }
+      const t = video.currentTime
+      const playing = !video.paused
+      video.src = 'copy?final'
+      video.addEventListener('loadedmetadata', () => {
+        video.currentTime = pendingResume > t && t < 1 ? pendingResume : t
+        if (playing) video.play().catch(() => {})
+        say(`${name} · converted · seek anywhere`)
+      }, { once: true })
+    } catch (e) {
+      say(`${name}: could not make a copy this player can decode (${e}). Use ↗ Original in browser.`)
+    }
+  }
+
+  // What the file is, where it was left, and which source to play.
   fetch('info')
     .then((r) => r.json())
-    .then((/** @type {{ info: string, resumeAt: number }} */ d) => {
+    .then((/** @type {{ info: string, resumeAt: number, videoCodec: string | null, audioCodec: string | null }} */ d) => {
       const info = /** @type {HTMLElement} */ (document.getElementById('info'))
       info.textContent = d.info
       info.hidden = !d.info
       resumeAt = d.resumeAt || 0
-      if (video.readyState >= 1) resume()
+      if (playsOriginal(d)) video.src = 'media'
+      else void useCopy()
     })
-    .catch(() => {})
+    .catch(() => {
+      video.src = 'media'
+    })
   function resume() {
     if (resumeAt > 0 && resumeAt < video.duration) {
       video.currentTime = resumeAt
@@ -84,6 +153,16 @@
     }
   }
   pipButton.addEventListener('click', () => void pictureInPicture())
+
+  // Inside VS Code: one button sends the original to the user's own browser, at this moment.
+  const webButton = /** @type {HTMLButtonElement} */ (document.getElementById('web'))
+  webButton.hidden = !inside
+  const toBrowser = () => {
+    video.pause()
+    post(`browser?t=${(video.currentTime || 0).toFixed(1)}`).catch(() => {})
+    say(`${name} · opened the original in your browser`)
+  }
+  webButton.addEventListener('click', toBrowser)
 
   // Save the exact frame at full resolution, taken from the original file next to it.
   const frameButton = /** @type {HTMLButtonElement} */ (document.getElementById('frame'))
@@ -329,6 +408,7 @@
     ['S', 'save this frame as a PNG'],
     ['G', 'phone safe areas (vertical films)'],
     ['F', 'full screen'],
+    ['W', 'the original in your browser (inside VS Code)'],
     ['?', 'these keys'],
   ]
   const help = /** @type {HTMLElement} */ (document.getElementById('help'))
@@ -370,6 +450,7 @@
       p: () => void pictureInPicture(),
       s: () => void saveFrame(),
       g: cycleZones,
+      w: () => inside && toBrowser(),
       '?': toggleHelp,
       f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()).catch(() => {}),
     })
