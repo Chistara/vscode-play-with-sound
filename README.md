@@ -24,6 +24,9 @@ nothing at all. Converting the file works around it, but costs time and quality.
   decode the original, it plays the original. When it cannot, Play with Sound makes a VP8 + Vorbis copy with your
   own `ffmpeg` and **starts playing within a second, while the copy is being written**. When the copy is done,
   the player switches to it at the same moment, and you can seek anywhere. Reopening the file is instant.
+- **A side panel with your history.** The Play with Sound icon in the Activity Bar opens a panel with the player,
+  every file you played and how far you got (click to continue), and where media should open. Drag it to the
+  right-hand side bar to keep it beside your editor.
 - **Full quality in one key.** <kbd>W</kbd> (or *↗ Original in browser*) sends the original file, unconverted, to
   your own browser, whose system decoders play H.264, AAC and HEVC in hardware. Or set `playWithSound.playIn` to
   `browser` to always play there.
@@ -66,6 +69,7 @@ browser, need neither.
 ## Usage
 
 - **Open a media file** from the Explorer. It plays in the editor tab.
+- **Right-click a file → Play in Side Panel**, to watch it beside your code.
 - **Right-click a file → Play in Browser (Original Quality)** works for any media file, whichever editor it
   opens in.
 - **Copy the link** from the tab, or with `Play with Sound: Copy Player Link`, to open it in another browser on
@@ -74,6 +78,7 @@ browser, need neither.
 | Command | What it does |
 |---|---|
 | `Play with Sound: Play in Browser (Original Quality)` | Opens the player for the file. |
+| `Play with Sound: Play in Side Panel` | Plays the file in the side panel. |
 | `Play with Sound: Copy Player Link` | Copies the player's address. |
 | `Play with Sound: Show Log` | Opens the log. |
 
@@ -105,7 +110,7 @@ browser, need neither.
 
 | Setting | Default | Description |
 |---|---|---|
-| `playWithSound.playIn` | `vscode` | `vscode`: play in the editor tab. `browser`: play the original in your browser. |
+| `playWithSound.playIn` | `vscode` | `vscode`: play in an editor tab. `panel`: play in the side panel. `browser`: play the original in your browser. |
 | `playWithSound.ffmpegPath` | `ffmpeg` | Path to `ffmpeg`. |
 | `playWithSound.ffprobePath` | `ffprobe` | Path to `ffprobe`. |
 | `playWithSound.systemdSlice` | *(empty)* | Linux: make copies inside this systemd slice. Empty runs them under `nice`. |

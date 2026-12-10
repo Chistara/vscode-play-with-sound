@@ -18,10 +18,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A Play with Sound side panel**, with its own icon in the Activity Bar: a player for the chosen file, the
+  **history** of what you played and how far (click to continue, ↗ for the browser, reveal, remove), and the
+  choice of where media opens. Drag it to the right-hand side bar to keep it beside your editor. Right-click a
+  media file → *Play in Side Panel*, or set `playWithSound.playIn` to `panel` to open every media file there.
 - A waveform under the player: click or drag on it to seek.
 - A–B loop: <kbd>A</kbd> marks the start of a part, <kbd>B</kbd> its end, and it repeats until <kbd>Esc</kbd>.
 - <kbd>?</kbd> lists every key.
-- `playWithSound.playIn` (`vscode` or `browser`), and `Play with Sound: Copy Player Link`.
+- `playWithSound.playIn` (`vscode`, `panel` or `browser`), and `Play with Sound: Copy Player Link`.
 
 ### Removed
 

@@ -104,6 +104,12 @@
         "category": "Play with Sound"
       },
       {
+        "command": "playWithSound.playInPanel",
+        "title": "Play in Side Panel",
+        "category": "Play with Sound",
+        "icon": "$(layout-sidebar-left)"
+      },
+      {
         "command": "playWithSound.copyLink",
         "title": "Copy Player Link",
         "category": "Play with Sound"
@@ -120,6 +126,11 @@
           "command": "playWithSound.open",
           "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
           "group": "navigation"
+        },
+        {
+          "command": "playWithSound.playInPanel",
+          "when": "resourceExtname =~ /^\\.(mp4|mov|m4v|mkv|avi|webm|m4a|aac|mp3|wav|ogg|oga|opus|flac)$/i",
+          "group": "navigation"
         }
       ],
       "commandPalette": [
@@ -129,6 +140,10 @@
         },
         {
           "command": "playWithSound.copyLink",
+          "when": "activeCustomEditorId == playWithSound.player"
+        },
+        {
+          "command": "playWithSound.playInPanel",
           "when": "activeCustomEditorId == playWithSound.player"
         }
       ]
@@ -150,10 +165,12 @@
           "type": "string",
           "enum": [
             "vscode",
+            "panel",
             "browser"
           ],
           "enumDescriptions": [
-            "Play inside VS Code, in the editor tab. A copy is made when VS Code's player cannot decode the original.",
+            "Play inside VS Code, in an editor tab. A copy is made when VS Code's player cannot decode the original.",
+            "Play in the Play with Sound side panel, with the history beside it.",
             "Play in your own browser: the original file, always at full quality."
           ],
           "default": "vscode",
@@ -165,6 +182,26 @@
           "markdownDescription": "Linux only: make copies inside this systemd slice (for example a low-priority batch slice on a shared server). Empty runs them under `nice`."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "playWithSound",
+          "title": "Play with Sound",
+          "icon": "images/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "playWithSound": [
+        {
+          "type": "webview",
+          "id": "playWithSound.panel",
+          "name": "Player",
+          "icon": "images/activity.svg",
+          "contextualTitle": "Play with Sound"
+        }
+      ]
     }
   },
   "scripts": {

@@ -5,19 +5,23 @@ import * as path from 'node:path'
 import { COPY_DIR, type Copy, describe, formatDetails, pruneCopies, saveFrame, startCopy, waveform } from './core'
 import { PlayerServer } from './server'
 import { Positions } from './positions'
+import { History } from './history'
+import { PanelProvider } from './panel'
 
 const VIEW_TYPE = 'playWithSound.player'
 
 let log: vscode.OutputChannel
 let server: PlayerServer
 let positions: Positions
+let history: History
+let sidePanel: PanelProvider
 
 function config() {
   const c = vscode.workspace.getConfiguration('playWithSound')
   return {
     ffmpegPath: c.get<string>('ffmpegPath') || 'ffmpeg',
     ffprobePath: c.get<string>('ffprobePath') || 'ffprobe',
-    playIn: c.get<string>('playIn') === 'browser' ? ('browser' as const) : ('vscode' as const),
+    playIn: (['browser', 'panel'].includes(c.get<string>('playIn') ?? '') ? c.get<string>('playIn') : 'vscode') as 'vscode' | 'panel' | 'browser',
     slice: c.get<string>('systemdSlice') || '',
   }
 }
@@ -73,6 +77,7 @@ async function playerUrl(file: string): Promise<string> {
           log.appendLine(`${path.basename(file)}: played to ${t.toFixed(0)} s of ${duration.toFixed(0)} s`)
         }
         void positions.set(key, t, duration)
+        void history.played(file, t, duration).then(() => sidePanel.refresh())
       },
       saveFrame: async (t) => {
         const out = await saveFrame(file, t, undefined, c.ffmpegPath)
@@ -94,6 +99,7 @@ async function openInBrowser(file: string, t = 0): Promise<boolean> {
   try {
     const url = (await playerUrl(file)) + (t > 1 ? `#t=${t.toFixed(1)}` : '')
     log.appendLine(`open in browser ${path.basename(file)}${t > 1 ? ` at ${t.toFixed(0)} s` : ''}`)
+    void history.opened(file).then(() => sidePanel.refresh())
     if (!(await vscode.env.openExternal(vscode.Uri.parse(url, true)))) throw new Error('the browser did not open')
     return true
   } catch (e) {
@@ -108,6 +114,9 @@ async function announceFrame(out: string): Promise<void> {
   if (choice === 'Open') await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(out), { preview: false })
   if (choice === 'Reveal') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(out))
 }
+
+/** Files to open in an editor tab even when media opens in the side panel (from the panel's ⧉). */
+const forceTab = new Set<string>()
 
 /** Files opened in the browser in the last half minute: a tab resolved twice opens one window. */
 const recentlyOpened = new Map<string, number>()
@@ -142,7 +151,23 @@ class PlayerProvider implements vscode.CustomReadonlyEditorProvider {
         post({ type: 'copied' })
       }
     })
-    if (config().playIn === 'vscode') {
+    const forced = forceTab.delete(file)
+    if (config().playIn === 'panel' && !forced) {
+      // Play in the side panel and close this tab.
+      void sidePanel.play(file)
+      setTimeout(() => {
+        for (const group of vscode.window.tabGroups.all) {
+          for (const tab of group.tabs) {
+            if (tab.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE && tab.input.uri.toString() === document.uri.toString()) {
+              void vscode.window.tabGroups.close(tab)
+            }
+          }
+        }
+      }, 0)
+      return
+    }
+    void history.opened(file).then(() => sidePanel.refresh())
+    if (config().playIn === 'vscode' || forced) {
       try {
         panel.webview.html = framed(name, (await playerUrl(file)) + '?in=vscode')
       } catch (e) {
@@ -241,6 +266,18 @@ export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel('Play with Sound')
   server = new PlayerServer(vscode.Uri.joinPath(context.extensionUri, 'media').fsPath)
   positions = new Positions(context.globalState)
+  history = new History(context.globalState)
+  sidePanel = new PanelProvider({
+    history,
+    playerUrl,
+    origin: async () => (await vscode.env.asExternalUri(vscode.Uri.parse(await server.origin()))).toString(true),
+    openInBrowser: (file) => openInBrowser(file),
+    openInEditor: async (file) => {
+      forceTab.add(file)
+      await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEW_TYPE)
+    },
+    log: (line) => log.appendLine(line),
+  })
   try {
     const removed = pruneCopies(COPY_DIR)
     if (removed.length) log.appendLine(`removed ${removed.length} old copies`)
@@ -267,6 +304,11 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage('Play with Sound: player link copied.')
     }),
     vscode.commands.registerCommand('playWithSound.showLog', () => log.show()),
+    vscode.window.registerWebviewViewProvider(PanelProvider.id, sidePanel, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.commands.registerCommand('playWithSound.playInPanel', (uri?: vscode.Uri) => {
+      const t = target(uri)
+      if (t) void sidePanel.play(t.fsPath)
+    }),
   )
 }
 

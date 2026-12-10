@@ -2,6 +2,7 @@
 !dist/extension.js
 !media/**
 !images/icon.png
+!images/activity.svg
 !package.json
 !README.md
 !CHANGELOG.md
