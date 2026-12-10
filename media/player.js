@@ -218,7 +218,10 @@
   function drawZones() {
     const zone = ZONES[zoneIndex]
     zonesCanvas.hidden = !zone
-    safeButton.textContent = `▯ Safe areas: ${zone ? zone.id + (zone.estimated ? ' (estimated)' : '') : 'off'}`
+    const label = `Safe areas: ${zone ? zone.id + (zone.estimated ? ' (estimated)' : '') : 'off'}`
+    const span = safeButton.querySelector('.l')
+    if (span) span.textContent = ` ${label}`
+    safeButton.title = `Phone safe areas for vertical films (G) · now: ${label}`
     if (!zone) return
     const ratio = window.devicePixelRatio || 1
     const w = video.clientWidth

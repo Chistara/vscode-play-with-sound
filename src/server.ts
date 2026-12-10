@@ -91,11 +91,11 @@ export function pageHtml(name: string): string {
 <body data-name="${escapeHtml(name)}">
 <div id="stage"><video id="player" controls autoplay preload="auto"></video><canvas id="zones" hidden></canvas></div>
 <div id="tools" hidden>
-  <button id="pip" type="button" title="Picture in picture: float the film over other windows (P)">⧉ Picture in picture</button>
-  <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)">▣ Save frame</button>
-  <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden>▯ Safe areas: off</button>
-  <button id="keys" type="button" title="Keyboard shortcuts (?)">⌨ Keys</button>
-  <button id="web" type="button" title="The original file in your own browser: full quality, hardware decoding (W)" hidden>↗ Original in browser</button>
+  <button id="pip" type="button" title="Picture in picture: float the film over other windows (P)"><span class="i">⧉</span><span class="l"> Picture in picture</span></button>
+  <button id="frame" type="button" title="Save this frame as a PNG next to the file (S)"><span class="i">▣</span><span class="l"> Save frame</span></button>
+  <button id="safe" type="button" title="Phone safe areas for vertical films: off, Story, Reels/Shorts (G)" hidden><span class="i">▯</span><span class="l"> Safe areas: off</span></button>
+  <button id="keys" type="button" title="Keyboard shortcuts (?)"><span class="i">⌨</span><span class="l"> Keys</span></button>
+  <button id="web" type="button" title="The original file in your own browser: full quality, hardware decoding (W)" hidden><span class="i">↗</span><span class="l"> Original in browser</span></button>
 </div>
 <canvas id="wave" hidden title="Click or drag to seek"></canvas>
 <div id="info" hidden></div>
@@ -117,6 +117,11 @@ export class PlayerServer {
 
   /** @param assets the folder holding player.js and player.css */
   constructor(private readonly assets: string) {}
+
+  /** The server's loopback origin, starting it if needed. */
+  async origin(): Promise<string> {
+    return `http://127.0.0.1:${await this.start()}`
+  }
 
   /** Registers a file and returns the URL of its player page. */
   async open(session: Session): Promise<string> {
