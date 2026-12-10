@@ -12,7 +12,7 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as path from 'node:path'
-import type { Copy } from './core'
+import type { Copy, CopyKind } from './core'
 
 const TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -66,8 +66,8 @@ export interface Session {
   position(t: number, duration: number): void
   /** Saves the frame at `t` seconds and returns where it went. */
   saveFrame(t: number): Promise<string>
-  /** The VP8 + Vorbis copy for players that cannot decode the original; started on first use. */
-  copy(): Promise<Copy>
+  /** A copy for players that cannot decode the original (see CopyKind); started on first use. */
+  copy(kind: CopyKind): Promise<Copy>
   /** Opens the original in the user's own browser, at `t` seconds. */
   browser(t: number): Promise<void>
   /** A line from the page about what its player did, for the log. */
@@ -83,9 +83,10 @@ const escapeHtml = (s: string) =>
 export interface PageParts {
   /** Prefix for the server's routes (info, peaks, frame, …); empty when the page is served by it. */
   api?: string
-  /** The original file's URL, and the copy's (a VS Code webview loads both as its own resources). */
+  /** The original file's URL, and the copies' (a VS Code webview loads them as its own resources). */
   media?: string
-  copy?: string
+  copyWebm?: string
+  copyMp4?: string
   script?: string
   style?: string
   csp?: string
@@ -99,7 +100,8 @@ export function pageHtml(name: string, parts: PageParts = {}): string {
     `data-name="${escapeHtml(name)}"`,
     parts.api ? `data-api="${escapeHtml(parts.api)}"` : '',
     parts.media ? `data-media="${escapeHtml(parts.media)}"` : '',
-    parts.copy ? `data-copy="${escapeHtml(parts.copy)}"` : '',
+    parts.copyWebm ? `data-copy-webm="${escapeHtml(parts.copyWebm)}"` : '',
+    parts.copyMp4 ? `data-copy-mp4="${escapeHtml(parts.copyMp4)}"` : '',
     parts.inside ? 'data-inside="1"' : '',
   ].filter(Boolean).join(' ')
   return `<!DOCTYPE html>
@@ -226,13 +228,14 @@ export class PlayerServer {
         resumeAt: session.resumeAt(),
       })
     }
+    const kind: CopyKind = url.searchParams.get('kind') === 'mp4' ? 'mp4' : 'webm'
     if (route === 'copy' && get) {
       once('media')
-      const c = await session.copy()
+      const c = await session.copy(kind)
       return c.finished() ? sendFile(req, res, c.path) : sendGrowing(req, res, c)
     }
     if (route === 'copy-status' && get) {
-      const c = await session.copy()
+      const c = await session.copy(kind)
       if (!c.finished() && url.searchParams.get('wait') !== '0') {
         await Promise.race([c.done.catch(() => {}), new Promise((r) => setTimeout(r, 20_000))])
       }

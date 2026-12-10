@@ -190,20 +190,36 @@ export function encoderThreads(cpus = os.availableParallelism ? os.availablePara
 }
 
 /**
- * ffmpeg arguments for a copy VS Code's own player decodes: VP8 video and Vorbis sound in WebM,
- * the one pair every VS Code build plays (some lack H.264, AAC, VP9 and Opus). High bit rate,
- * real-time speed: it runs about 7x faster than playback, so playing can start as it is written.
+ * The two kinds of copy for VS Code's own player, whose builds differ:
+ * - `mp4`: H.264 video (the original stream, untouched, when it is H.264; else encoded) with MP3
+ *   sound. For builds that decode H.264 but not AAC (seen on VS Code 1.150 for macOS); a remux
+ *   with an audio encode takes about a second and keeps the picture's full quality.
+ * - `webm`: VP8 + Vorbis, the open pair, for builds without H.264.
  */
-export function copyArgs(input: string, output: string, d: { videoCodec?: string; audioCodec?: string }, threads = encoderThreads()): string[] {
+export type CopyKind = 'mp4' | 'webm'
+
+export function copyArgs(
+  input: string,
+  output: string,
+  d: { videoCodec?: string; audioCodec?: string },
+  kind: CopyKind = 'webm',
+  threads = encoderThreads(),
+): string[] {
   const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]
-  if (d.videoCodec) {
-    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '16', '-b:v', '8M', '-crf', '10', '-qmin', '4', '-qmax', '40', '-threads', String(threads))
+  if (!d.videoCodec) args.push('-vn')
+  else if (kind === 'mp4') {
+    args.push('-map', '0:v:0')
+    if (d.videoCodec === 'h264') args.push('-c:v', 'copy')
+    else args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-threads', String(threads))
   } else {
-    args.push('-vn')
+    args.push('-map', '0:v:0', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '16', '-b:v', '8M', '-crf', '10', '-qmin', '4', '-qmax', '40', '-threads', String(threads))
   }
-  if (d.audioCodec) args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
-  else args.push('-an')
-  args.push('-progress', 'pipe:1', '-f', 'webm', output)
+  if (!d.audioCodec) args.push('-an')
+  else if (kind === 'mp4') args.push('-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '192k')
+  else args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
+  args.push('-progress', 'pipe:1')
+  if (kind === 'mp4') args.push('-movflags', '+faststart', '-f', 'mp4', output)
+  else args.push('-f', 'webm', output)
   return args
 }
 
@@ -246,10 +262,10 @@ export const COPY_DIR = path.join(os.homedir(), '.cache', 'play-with-sound')
 const copies = new Map<string, Copy>()
 
 /** Where the VS Code copy of `file` lives (whether or not it exists yet). */
-export function copyPath(file: string, dir = COPY_DIR): string {
+export function copyPath(file: string, dir = COPY_DIR, kind: CopyKind = 'webm'): string {
   const stat = fs.statSync(file)
   const key = createHash('sha1').update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}`).digest('hex').slice(0, 20)
-  return path.join(dir, `${key}.vp8.webm`)
+  return path.join(dir, kind === 'mp4' ? `${key}.h264.mp4` : `${key}.vp8.webm`)
 }
 
 /**
@@ -259,10 +275,10 @@ export function copyPath(file: string, dir = COPY_DIR): string {
 export function startCopy(
   file: string,
   d: { videoCodec?: string; audioCodec?: string; duration: number },
-  opts: { ffmpegPath?: string; slice?: string; dir?: string } = {},
+  opts: { ffmpegPath?: string; slice?: string; dir?: string; kind?: CopyKind } = {},
 ): Copy {
-  const { ffmpegPath = 'ffmpeg', slice = '', dir = COPY_DIR } = opts
-  const final = copyPath(file, dir)
+  const { ffmpegPath = 'ffmpeg', slice = '', dir = COPY_DIR, kind = 'webm' } = opts
+  const final = copyPath(file, dir, kind)
   const known = copies.get(final)
   if (known) return known
   if (fs.existsSync(final)) {
@@ -277,7 +293,7 @@ export function startCopy(
   let finished = false
   let progress = 0
   const done = new Promise<string>((resolve, reject) => {
-    const [cmd, argv] = wrapCommand(ffmpegPath, copyArgs(file, part, d), slice)
+    const [cmd, argv] = wrapCommand(ffmpegPath, copyArgs(file, part, d, kind), slice)
     const child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'] })
     let err = ''
     child.stderr.on('data', (b: Buffer) => {

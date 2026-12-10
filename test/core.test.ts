@@ -107,12 +107,20 @@ describe('media details', () => {
 
 describe('the copy for VS Code\'s player', () => {
   it('encodes VP8 + Vorbis with an explicit thread count', () => {
-    const args = copyArgs('in.mp4', 'out.webm', { videoCodec: 'h264', audioCodec: 'aac' }, 8)
+    const args = copyArgs('in.mp4', 'out.webm', { videoCodec: 'h264', audioCodec: 'aac' }, 'webm', 8)
     expect(args[args.indexOf('-c:v') + 1]).toBe('libvpx')
     expect(args[args.indexOf('-c:a') + 1]).toBe('libvorbis')
     expect(args[args.indexOf('-threads') + 1]).toBe('8')
     expect(copyArgs('in.m4a', 'o.webm', { audioCodec: 'aac' })).toContain('-vn')
     expect(copyArgs('in.mp4', 'o.webm', { videoCodec: 'h264' })).toContain('-an')
+  })
+  it('keeps an H.264 picture untouched in the mp4 copy and gives it MP3 sound', () => {
+    const args = copyArgs('in.mp4', 'out.mp4', { videoCodec: 'h264', audioCodec: 'aac' }, 'mp4')
+    expect(args[args.indexOf('-c:v') + 1]).toBe('copy')
+    expect(args[args.indexOf('-c:a') + 1]).toBe('libmp3lame')
+    expect(args).toContain('+faststart')
+    const vp9 = copyArgs('in.webm', 'out.mp4', { videoCodec: 'vp9', audioCodec: 'opus' }, 'mp4')
+    expect(vp9[vp9.indexOf('-c:v') + 1]).toBe('libx264')
   })
   it('caps encoder threads at 8 and never goes below 1', () => {
     expect(encoderThreads(32)).toBe(8)
@@ -168,5 +176,22 @@ describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx and libvorbis
     expect(codecs.sort()).toEqual(['vorbis', 'vp8'])
     expect(fs.readdirSync(cacheDir).filter((n) => n.endsWith('.part'))).toEqual([])
     expect(startCopy(src, { videoCodec: 'h264', audioCodec: 'aac', duration: 1 }, { dir: cacheDir }).path).toBe(out)
+  })
+
+  it('makes an H.264 + MP3 copy by remuxing the picture', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'film.mp4')
+    execFileSync('ffmpeg', [
+      '-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc=size=160x284:rate=10:duration=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', src,
+    ])
+    const out = await startCopy(src, { videoCodec: 'h264', audioCodec: 'aac', duration: 1 }, { dir: path.join(dir, 'c'), kind: 'mp4' }).done
+    expect(out.endsWith('.h264.mp4')).toBe(true)
+    const codecs = JSON.parse(
+      execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', out]).toString(),
+    ).streams.map((s: { codec_name: string }) => s.codec_name)
+    expect(codecs.sort()).toEqual(['h264', 'mp3'])
   })
 })

@@ -42,22 +42,28 @@ async function playerUrl(file: string): Promise<string> {
       return undefined
     })
     let lastLogged = 0
-    let copy: Copy | undefined
+    const copies = new Map<string, Copy>()
     local = await server.open({
       file,
       info: async () => {
         const d = await details
         return { text: d ? formatDetails(d) : '', videoCodec: d?.videoCodec, audioCodec: d?.audioCodec }
       },
-      copy: async () => {
+      copy: async (kind) => {
         const d = await details
         if (!d) throw new Error('ffprobe could not read the file')
+        let copy = copies.get(kind)
         if (!copy) {
-          copy = startCopy(file, d, { ffmpegPath: c.ffmpegPath, slice: c.slice })
-          log.appendLine(`${path.basename(file)}: making a VP8 + Vorbis copy for VS Code's player`)
+          copy = startCopy(file, d, { ffmpegPath: c.ffmpegPath, slice: c.slice, kind })
+          copies.set(kind, copy)
+          const what = kind === 'mp4' ? 'H.264 + MP3' : 'VP8 + Vorbis'
+          log.appendLine(`${path.basename(file)}: ${copy.finished() ? 'reusing' : 'making'} the ${what} copy for VS Code's player`)
           copy.done.then(
-            (p) => log.appendLine(`${path.basename(file)}: copy ready ${p}`),
-            (err) => log.appendLine(`${path.basename(file)}: copy failed: ${String(err)}`),
+            (p) => log.appendLine(`${path.basename(file)}: ${what} copy ready ${p}`),
+            (err) => {
+              copies.delete(kind)
+              log.appendLine(`${path.basename(file)}: ${what} copy failed: ${String(err)}`)
+            },
           )
         }
         return copy
@@ -134,7 +140,8 @@ export async function webviewPlayer(webview: vscode.Webview, file: string): Prom
     api,
     inside: true,
     media: webview.asWebviewUri(vscode.Uri.file(file)).toString(),
-    copy: webview.asWebviewUri(vscode.Uri.file(copyPath(file))).toString(),
+    copyWebm: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'webm'))).toString(),
+    copyMp4: webview.asWebviewUri(vscode.Uri.file(copyPath(file, COPY_DIR, 'mp4'))).toString(),
     script: asset('player.js'),
     style: asset('player.css'),
     csp: `default-src 'none'; media-src ${webview.cspSource} blob:; script-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; connect-src ${new URL(api).origin}; img-src ${webview.cspSource} data:`,

@@ -13,7 +13,9 @@
   // its own resources and reaches the server's routes at an absolute address.
   const API = document.body.dataset.api || ''
   const MEDIA = document.body.dataset.media || 'media'
-  const COPY = document.body.dataset.copy || ''
+  /** @type {Record<string, string | undefined>} */
+  const COPY = { mp4: document.body.dataset.copyMp4, webm: document.body.dataset.copyWebm }
+  const webview = Boolean(COPY.mp4 || COPY.webm)
   const api = (/** @type {string} */ route, /** @type {RequestInit} */ init = {}) => fetch(API + route, init)
   const post = (/** @type {string} */ route) => api(route, { method: 'POST' })
   /** Tells the extension's log what the player did (the user's VS Code is not visible to it). */
@@ -31,6 +33,7 @@
 
   video.addEventListener('error', () => {
     const code = video.error ? video.error.code : 0
+    if (trying) return
     tell(`error ${code} (${video.error ? video.error.message : ''}) on ${video.currentSrc.split('/').pop()}`)
     // The original did not decode after all: fall back to the copy.
     if (!usingCopy && (code === 3 || code === 4)) return void useCopy()
@@ -83,26 +86,90 @@
   // can be sought anywhere) at the same moment.
   let usingCopy = false
   let pendingResume = 0
+  let trying = false
+
+  /** Plays `src` if this player can; false on an error or after 15 s without metadata. */
+  function tryPlay(/** @type {string} */ src, /** @type {string} */ label) {
+    return new Promise((resolve) => {
+      const done = (/** @type {boolean} */ ok, /** @type {string} */ why) => {
+        video.removeEventListener('loadedmetadata', onOk)
+        video.removeEventListener('error', onErr)
+        clearTimeout(timer)
+        tell(`${label}: ${ok ? 'opened' : `failed (${why})`}`)
+        resolve(ok)
+      }
+      const onOk = () => done(true, '')
+      const onErr = () => done(false, video.error ? `${video.error.code} ${video.error.message}` : 'error')
+      const timer = setTimeout(() => done(false, 'no metadata in 15 s'), 15_000)
+      video.addEventListener('loadedmetadata', onOk)
+      video.addEventListener('error', onErr)
+      video.src = src
+      video.play().catch(() => {})
+    })
+  }
+
+  /** The same, from an in-memory copy: avoids the webview's resource route entirely. */
+  async function tryBlob(/** @type {string} */ src, /** @type {string} */ label) {
+    try {
+      const r = await fetch(src)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const blob = await r.blob()
+      tell(`${label}: fetched ${blob.size} bytes, type ${blob.type || 'none'}`)
+      return await tryPlay(URL.createObjectURL(blob), label)
+    } catch (e) {
+      tell(`${label}: could not fetch (${e})`)
+      return false
+    }
+  }
+
+  /** Waits for a copy of `kind` to be made, showing progress; throws if it cannot be made. */
+  async function makeCopy(/** @type {string} */ kind) {
+    let wait = 0
+    for (;;) {
+      const r = await api(`copy-status?kind=${kind}&wait=${wait}`)
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
+      if (d.ready) return
+      say(`${name} · making a copy VS Code can play… ${Math.round(d.progress * 100)}%`)
+      wait = 1
+    }
+  }
+
+  /**
+   * Inside VS Code: the copies in the order this player most likely plays them (H.264 + MP3 where
+   * it decodes H.264, else VP8 + Vorbis), each as a webview resource, then from memory.
+   */
+  async function playInWebview(/** @type {boolean} */ original, /** @type {boolean} */ hasVideo) {
+    trying = true
+    usingCopy = true
+    try {
+      if (original && (await tryPlay(MEDIA, 'original'))) {
+        usingCopy = false
+        return
+      }
+      const mp4First = hasVideo && can(VIDEO.h264) && (can('video/mp4; codecs="avc1.640028, mp4a.6B"') || can('audio/mpeg'))
+      for (const kind of mp4First ? ['mp4', 'webm'] : ['webm', 'mp4']) {
+        const src = COPY[kind]
+        if (!src) continue
+        try {
+          await makeCopy(kind)
+        } catch (e) {
+          tell(`${kind} copy could not be made: ${e}`)
+          continue
+        }
+        if (await tryPlay(src, `${kind} copy`)) return
+        if (await tryBlob(src, `${kind} copy in memory`)) return
+      }
+      say(`${name}: VS Code could not play this file in any form. Press ↗ (W) to watch the original in your browser.`)
+    } finally {
+      trying = false
+    }
+  }
   async function useCopy() {
     if (usingCopy) return
     usingCopy = true
     try {
       const first = await (await api('copy-status?wait=0')).json()
-      if (COPY) {
-        // A VS Code webview plays the finished copy as its own resource: the route proven to work
-        // in every build. Short films are ready in seconds; reopening is instant.
-        tell(`copy ${first.ready ? 'finished' : 'being made'} (webview)`)
-        let progress = first.progress
-        while (!first.ready) {
-          say(`${name} · making a copy VS Code can play… ${Math.round(progress * 100)}%`)
-          const d = await (await api('copy-status')).json()
-          progress = d.progress
-          if (d.ready) break
-        }
-        video.src = COPY
-        video.play().catch((e) => tell(`play() refused: ${e}`))
-        return
-      }
       video.src = 'copy'
       video.play().catch((e) => tell(`play() refused: ${e}`))
       tell(`copy ${first.ready ? 'finished' : 'being written'}`)
@@ -138,8 +205,9 @@
       info.hidden = !d.info
       resumeAt = d.resumeAt || 0
       const original = playsOriginal(d)
-      tell(`codecs ${d.videoCodec}/${d.audioCodec} · plays the original: ${original} · vp8 ${can(VIDEO.vp8)} vorbis ${can(AUDIO.vorbis)} h264 ${can(VIDEO.h264)} aac ${can(AUDIO.aac)}`)
-      if (original) video.src = MEDIA
+      tell(`codecs ${d.videoCodec}/${d.audioCodec} · plays the original: ${original} · vp8 ${can(VIDEO.vp8)} vp9 ${can(VIDEO.vp9)} vorbis ${can(AUDIO.vorbis)} opus ${can(AUDIO.opus)} h264 ${can(VIDEO.h264)} aac ${can(AUDIO.aac)} mp3 ${can(AUDIO.mp3)} mp4+mp3 ${can('video/mp4; codecs="avc1.640028, mp4a.6B"')} webm ${can('video/webm')}`)
+      if (webview) void playInWebview(original, Boolean(d.videoCodec))
+      else if (original) video.src = MEDIA
       else void useCopy()
     })
     .catch(() => {
