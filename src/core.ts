@@ -204,6 +204,7 @@ export function copyArgs(
   d: { videoCodec?: string; audioCodec?: string },
   kind: CopyKind = 'webm',
   threads = encoderThreads(),
+  libvorbis = true,
 ): string[] {
   const args = ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', input]
   if (!d.videoCodec) args.push('-vn')
@@ -216,11 +217,22 @@ export function copyArgs(
   }
   if (!d.audioCodec) args.push('-an')
   else if (kind === 'mp4') args.push('-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '320k')
-  else args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
+  else if (libvorbis) args.push('-map', '0:a:0', '-c:a', 'libvorbis', '-q:a', '6')
+  // ffmpeg's own Vorbis encoder: marked experimental, and it takes stereo only.
+  else args.push('-map', '0:a:0', '-c:a', 'vorbis', '-strict', 'experimental', '-ac', '2', '-q:a', '6')
   args.push('-progress', 'pipe:1')
   if (kind === 'mp4') args.push('-movflags', '+faststart', '-f', 'mp4', output)
   else args.push('-f', 'webm', output)
   return args
+}
+
+/** Whether this ffmpeg was built with libvorbis: Homebrew's no longer is. If it cannot be asked, assume so. */
+export async function hasLibvorbis(ffmpegPath = 'ffmpeg'): Promise<boolean> {
+  try {
+    return /\blibvorbis\b/.test((await execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'])).stdout)
+  } catch {
+    return true
+  }
 }
 
 /** Runs ffmpeg at low priority: in a systemd slice when one is named (Linux), else under `nice`. */
@@ -379,8 +391,8 @@ export function startCopy(
   const part = `${final}.${process.pid}.part`
   let finished = false
   let progress = 0
-  const done = new Promise<string>((resolve, reject) => {
-    const [cmd, argv] = wrapCommand(ffmpegPath, copyArgs(file, part, d, kind), slice)
+  const convert = (libvorbis: boolean) => new Promise<string>((resolve, reject) => {
+    const [cmd, argv] = wrapCommand(ffmpegPath, copyArgs(file, part, d, kind, undefined, libvorbis), slice)
     const child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'] })
     let err = ''
     child.stderr.on('data', (b: Buffer) => {
@@ -405,6 +417,7 @@ export function startCopy(
       }
     })
   })
+  const done = kind === 'webm' && d.audioCodec ? hasLibvorbis(ffmpegPath).then(convert) : convert(true)
   done.catch(() => copies.delete(final))
   const copy: Copy = { path: final, part, finished: () => finished, progress: () => progress, done }
   copies.set(final, copy)
