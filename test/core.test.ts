@@ -114,6 +114,13 @@ describe('the copy for VS Code\'s player', () => {
     expect(copyArgs('in.m4a', 'o.webm', { audioCodec: 'aac' })).toContain('-vn')
     expect(copyArgs('in.mp4', 'o.webm', { videoCodec: 'h264' })).toContain('-an')
   })
+
+  it("uses ffmpeg's own Vorbis encoder when libvorbis is missing", () => {
+    const args = copyArgs('in.mp4', 'o.webm', { videoCodec: 'h264', audioCodec: 'aac' }, 'webm', 8, false)
+    expect(args).not.toContain('libvorbis')
+    expect(args.join(' ')).toContain('-c:a vorbis -strict experimental -ac 2')
+  })
+
   it('keeps an H.264 picture untouched in the mp4 copy and gives it MP3 sound', () => {
     const args = copyArgs('in.mp4', 'out.mp4', { videoCodec: 'h264', audioCodec: 'aac' }, 'mp4')
     expect(args[args.indexOf('-c:v') + 1]).toBe('copy')
@@ -155,7 +162,7 @@ describe('the copy for VS Code\'s player', () => {
   })
 })
 
-describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx and libvorbis)', () => {
+describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx)', () => {
   it('makes a VP8/Vorbis copy once, then reuses it', async () => {
     const dir = tempDir()
     const src = path.join(dir, 'film.mp4')
@@ -176,6 +183,16 @@ describe.skipIf(!hasFfmpeg())('startCopy (needs ffmpeg with libvpx and libvorbis
     expect(codecs.sort()).toEqual(['vorbis', 'vp8'])
     expect(fs.readdirSync(cacheDir).filter((n) => n.endsWith('.part'))).toEqual([])
     expect(startCopy(src, { videoCodec: 'h264', audioCodec: 'aac', duration: 1 }, { dir: cacheDir }).path).toBe(out)
+  })
+
+  it('ffmpeg accepts the fallback Vorbis encoder, also for mono sound', () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'tone.wav')
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', src])
+    const out = path.join(dir, 'tone.webm')
+    execFileSync('ffmpeg', copyArgs(src, out, { audioCodec: 'pcm_s16le' }, 'webm', 1, false), { stdio: 'pipe' })
+    const codec = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', out])
+    expect(codec.toString().trim()).toBe('vorbis')
   })
 
   it('makes an H.264 + MP3 copy by remuxing the picture', async () => {

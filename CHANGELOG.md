@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The VP8 + Vorbis copy also works with an ffmpeg built without libvorbis, such as Homebrew's current one.
+
 ## [2.0.1] - 2026-12-10
 
 ### Changed
